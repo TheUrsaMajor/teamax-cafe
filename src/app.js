@@ -81,7 +81,7 @@ document.addEventListener('error', e => { if (e.target.tagName === 'IMG') e.targ
 // ---------- top, note, dock, cart bar ----------
 function drawTop() {
   const w = $('#where'), c = M && M.cafe, pals = st ? st.guests.filter(g => !g.s) : []; let h;
-  if (st) h = `<h1>${esc(st.label)}</h1><div class="people">${pals.slice(0, 6).map(g => av(g)).join('')}<span class="pc">${pals.length > 1 ? `${pals.length} people ordering` : 'Just you so far'}</span></div>`;
+  if (st) h = `<h1>${esc(st.label)}</h1><div class="people">${pals.slice(0, 6).map(g => av(g)).join('')}<span class="pc">${pals.length > 1 ? `${pals.length} people ordering` : pals.length ? 'Just you so far' : 'No guests yet'}</span></div>`;
   else if (info && info.label) h = `<h1>${esc(info.label)}</h1><div class="people"><button class="invite" style="margin:0" data-a="start">Start ordering</button></div>`;
   else h = `<h1>Chai, snacks and more</h1><p>Scan the code on your table to order</p>`;
   if (w._h !== h) { w._h = h; w.innerHTML = h; }
