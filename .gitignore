@@ -4,3 +4,4 @@ build/
 fn/site/
 dev/up/
 *.log
+dev/node_modules

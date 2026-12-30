@@ -30,3 +30,4 @@ body{background:#F3F2EC}
 .pq #cards{display:grid;grid-template-columns:1fr 1fr;gap:6mm}.pq .qc{break-inside:avoid;border:1px dashed #999;border-radius:5mm;overflow:hidden;text-align:center;height:132mm;background:#FFE97A;-webkit-print-color-adjust:exact;print-color-adjust:exact;padding:7mm 6mm;display:flex;flex-direction:column;align-items:center;justify-content:space-between}.pq .qc .logo{height:27mm}.pq .qc .qr{width:58mm;border-radius:3mm}.pq .qc h2{font-size:27px}.pq .qc p{font-weight:600;font-size:13px}@page{margin:9mm}}
 .two>*,.cols>*{min-width:0}
 @media(max-width:820px){.admin .bar h1{display:block;flex:1}.admin .tabs{order:3;flex:1 0 100%}}
+.vr.xr{grid-template-columns:1fr 84px 40px}
