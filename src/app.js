@@ -1,0 +1,270 @@
+import { $, $$, esc, inr, img, store, sleep, rpc, live, toast, clock, ic, dot, sheet, closeSheet, isOpen, sheetCls, qrSvg, LABEL, actions, lite } from './common.js';
+
+const qs = new URLSearchParams(location.search), hash = new URLSearchParams(location.hash.slice(1));
+const TABLE = (qs.get('t') || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+let invited = (qs.get('c') || '').replace(/\D/g, '').slice(0, 4);
+const TK = 'tm:' + TABLE, CUT = /img\/(chai|coffee|coldcoffee|burger|sandwich)\.webp$/;
+let M = store.get('tm:menu'), st = null, tok = null, info = null;
+let vegOnly = false, query = '', pend = 0, muts = 0, chain = Promise.resolve(), pos = null, pick = null, orderNote = '', reqId = null, after = null, sending = false, stars = 0;
+
+if (hash.get('s')) { store.set(TK, hash.get('s')); history.replaceState(null, '', location.pathname + location.search); }
+if (TABLE) tok = store.get(TK);
+const item = id => M && M.items.find(i => i.id === id);
+const priceOf = (i, v) => { if (!i) return 0; if (!i.v) return i.p; const x = i.v.find(y => y.n === v); return x ? x.p : 0; };
+const imgCls = u => CUT.test(u || '') ? 'cut' : '';
+const light = c => { const n = parseInt((c || '#fff').slice(1), 16); return (n >> 16) * .299 + (n >> 8 & 255) * .587 + (n & 255) * .114 > 135; };
+const me = () => st && st.guests.find(g => g.id === st.me);
+const guest = id => (st && st.guests.find(g => g.id === id)) || { n: 'Guest', h: 50 };
+const av = (g, s = '') => `<span class="av ${s}" style="background:hsl(${g.h},80%,75%)" aria-hidden="true">${esc((g.n.match(/\d+$/) || [g.n[0]])[0]).toUpperCase()}</span>`;
+const T12 = t => { const [h, m] = String(t || '').split(':').map(Number); return `${h % 12 || 12}${m ? ':' + String(m).padStart(2, '0') : ''} ${h % 24 < 12 ? 'AM' : 'PM'}`; };
+const on = v => v === true || v === 'true';
+
+// ---------- menu ----------
+async function loadMenu() {
+  const r = await rpc('get_menu', {}, 3);
+  if (r.error || !r.items) { if (!M) $('#list').innerHTML = `<div class="wait"><p>The menu didn't load. Check your internet and try again.</p><p style="margin-top:16px"><button class="btn" data-a="reload">Try again</button></p></div>`; return; }
+  const changed = !M || M.v !== r.v || !$('.cat'); M = r; store.set('tm:menu', r); if (changed) drawMenu(); drawTop();
+}
+const step = (i, big) => {
+  const ls = st ? st.cart.filter(c => c.item === i.id && c.g === st.me) : [], n = ls.reduce((a, c) => a + c.q, 0);
+  if (i.off) return `<span class="muted">Sold out today</span>`;
+  if (!n) return `<button class="add" data-a="add" data-id="${i.id}" aria-label="Add ${esc(i.n)}">Add</button>`;
+  return `<span class="step"><button data-a="less" data-id="${i.id}" aria-label="One less ${esc(i.n)}">${ic('minus')}</button><b>${n}</b><button data-a="add" data-id="${i.id}" aria-label="One more ${esc(i.n)}">${ic('plus')}</button></span>`;
+};
+const pr = i => i.v ? '<small>From</small> ' + inr(Math.min(...i.v.map(v => v.p))) : inr(i.p);
+const card = i => `<article class="it ${i.off ? 'off' : ''}"><div class="grow" ><div data-a="open" data-id="${i.id}">${dot(i.t)}${i.v ? dot('veg') + ' ' + dot('nonveg') : ''} <h3>${esc(i.n)}</h3>${i.tag ? `<span class="tagl">${esc(i.tag)}</span>` : ''}<p class="d">${esc(i.d || '')}</p></div><div class="foot"><span class="p">${pr(i)}</span><span data-step="${i.id}">${step(i)}</span></div></div>${i.img ? `<img class="pic" data-a="open" data-id="${i.id}" loading="lazy" decoding="async" width="82" height="82" src="${img(i.img)}" alt="">` : ''}</article>`;
+const isVeg = i => i.t === 'veg' || (i.v && i.v.some(v => v.t === 'veg'));
+const match = i => (!vegOnly || isVeg(i)) && (!query || (i.n + ' ' + (i.d || '') + ' ' + (M.cats.find(c => c.id === i.c) || {}).name).toLowerCase().includes(query));
+function drawItems() {
+  const box = $('#cats'), sp = !query ? M.items.filter(i => i.sp && match(i)) : [];
+  let h = sp.length ? `<section class="sp" id="c-sp"><h2 class="brush" style="--c:var(--ink);color:#fff;display:inline-block;margin-bottom:10px">Specials</h2><div class="spx">${sp.map(i => `<article class="spc">${i.img ? `<img loading="lazy" src="${img(i.img)}" alt="">` : ''}<h3>${esc(i.n)}</h3>${i.spn ? `<p><b>${esc(i.spn)}</b></p>` : ''}<p class="d">${esc(i.d || '')}</p><div class="row"><span class="p grow"><b>${pr(i)}</b></span><span data-step="${i.id}">${step(i)}</span></div></article>`).join('')}</div></section>` : '';
+  let n = 0;
+  for (const c of M.cats) {
+    const its = M.items.filter(i => i.c === c.id && match(i)); if (!its.length) continue; n += its.length;
+    h += `<section class="cat" id="c-${c.id}" data-c="${c.id}"><header><h2 class="brush" style="--c:${esc(c.color)};color:${light(c.color) ? '#1b1b1b' : '#fff'}">${esc(c.name)}</h2>${c.img ? `<img class="${imgCls(c.img)}" loading="lazy" decoding="async" width="96" height="96" src="${img(c.img)}" alt="">` : ''}</header>${c.note ? `<p class="cnote">${esc(c.note)}</p>` : ''}<div class="grid">${its.map(card).join('')}</div></section>`;
+  }
+  box.innerHTML = n ? h : `<div class="none"><p><b>Nothing matches${query ? ` “${esc(query)}”` : ''}.</b></p><p class="muted">Try a shorter word${vegOnly ? ' or turn off Veg' : ''}.</p></div>`;
+  $$('#rail button').forEach(b => b.hidden = !$('#c-' + b.dataset.id)); spy();
+}
+function drawMenu() {
+  const c = M.cafe;
+  $('#rail').innerHTML = (M.items.some(i => i.sp) ? `<button data-a="jump" data-id="sp"><i style="background:var(--ink);color:var(--sun)">★</i>Specials</button>` : '') + M.cats.filter(k => M.items.some(i => i.c === k.id)).map(k => `<button data-a="jump" data-id="${k.id}"><i style="background:${esc(k.color)};color:${light(k.color) ? '#1b1b1b' : '#fff'}">${esc(k.name[0])}${k.img ? `<img loading="lazy" decoding="async" src="${img(k.img)}" alt="">` : ''}</i>${esc(k.name)}</button>`).join('');
+  const f = document.activeElement && document.activeElement.id === 'find';
+  const ln = (u, t) => u ? `<a href="${esc(u)}" target="_blank" rel="noopener">${t}</a>` : '';
+  const ig = (c.instagram || '').replace(/^@/, ''), wa = (c.whatsapp || '').replace(/\D/g, '');
+  $('#list').innerHTML = `<div class="tools"><div class="find">${ic('search')}<input id="find" type="search" placeholder="Search" aria-label="Search the menu" autocomplete="off" value="${esc(query)}"></div><button class="vegb" data-a="veg" aria-pressed="${vegOnly}">${dot('veg')} Veg</button></div><div id="cats"></div>
+  <section class="about"><h2>${esc(c.name)}</h2><p>Bidhannagar, Durgapur. Open every day, ${T12(c.open)} to ${T12(c.close)}. We have seating inside and outside.</p>${c.phone ? `<a href="tel:+91${esc(c.phone)}">Call ${esc(c.phone)}</a>` : ''}${ig ? ln('https://instagram.com/' + encodeURIComponent(ig), 'Instagram @' + esc(ig)) : ''}${ln(/^https:/.test(c.facebook) ? c.facebook : '', 'Facebook')}${wa ? ln('https://wa.me/91' + wa.slice(-10), 'WhatsApp us') : ''}${ln(/^https:/.test(c.zomato) ? c.zomato : '', 'Order on Zomato')}${ln(/^https:/.test(c.swiggy) ? c.swiggy : '', 'Order on Swiggy')}${ln(/^https:/.test(c.maps_url) ? c.maps_url : '', 'Find us on Google Maps')}</section>`;
+  let t; $('#find').addEventListener('input', e => { clearTimeout(t); t = setTimeout(() => { query = e.target.value.trim().toLowerCase(); drawItems(); }, 140); });
+  if (f) $('#find').focus(); drawItems();
+}
+let io, seen = new Map();
+function spy() {
+  if (!window.IntersectionObserver) return; io && io.disconnect(); seen.clear();
+  io = new IntersectionObserver(es => { es.forEach(e => seen.set(e.target, e.isIntersecting)); const s = $$('.cat,.sp').find(x => seen.get(x)); if (s) mark(s.id.slice(2)); }, { rootMargin: '-70px 0px -72% 0px' });
+  $$('.cat,.sp').forEach(s => io.observe(s));
+}
+function mark(id) { const b = $(`#rail button[data-id="${id}"]`); if (!b || b.classList.contains('on')) return; $$('#rail .on').forEach(x => x.classList.remove('on')); b.classList.add('on'); const r = $('#rail'); r.scrollTo({ top: b.offsetTop - r.clientHeight / 3, behavior: lite ? 'auto' : 'smooth' }); }
+const steppers = () => $$('[data-step]').forEach(e => { const i = item(+e.dataset.step); if (!i) return; const h = step(i); if (e._h !== h) { e._h = h; e.innerHTML = h; } });
+
+// A photo that fails to load disappears instead of leaving a broken box.
+document.addEventListener('error', e => { if (e.target.tagName === 'IMG') e.target.remove(); }, true);
+
+// ---------- top, note, dock, cart bar ----------
+function drawTop() {
+  const w = $('#where'), c = M && M.cafe; let h;
+  if (st) h = `<h1>${esc(st.label)}</h1><div class="people">${st.guests.filter(g => !g.s).slice(0, 5).map(g => av(g)).join('')}<button class="invite" data-a="invite">${ic('people')} Add friends</button></div>`;
+  else if (info && info.label) h = `<h1>${esc(info.label)}</h1><div class="people"><button class="invite" style="margin:0" data-a="start">Start ordering</button></div>`;
+  else h = `<h1>Chai, snacks and more</h1><p>Scan the code on your table to order</p>`;
+  if (w._h !== h) { w._h = h; w.innerHTML = h; }
+  const n = $('#note'); let t = '';
+  if (M) { const open = st ? st.open : M.open; t = !open ? `We're closed right now. Orders open ${T12(c.open)} to ${T12(c.close)}.` : on(c.paused) ? 'The kitchen has paused new orders for a few minutes.' : c.announcement || ''; }
+  n.hidden = !t; n.textContent = t;
+  const live = st && !st.closed, d = $('#dock'), b = $('#cartbar'); d.hidden = !live; if (!live) { b.hidden = true; return; }
+  const q = st.cart.reduce((a, x) => a + x.q, 0), act = st.orders.filter(o => ['new', 'accepted', 'ready'].includes(o.status)).length;
+  const dh = [['top', 'menu', 'Menu', 0], ['cart', 'cart', 'Table cart', q], ['orders', 'bill', 'Orders & bill', act, 't'], ['call', 'bell', 'Call', st.reqs.length, 't']].map(x => `<button data-a="${x[0]}">${ic(x[1])}${x[2]}${x[3] ? `<span class="n ${x[4] || ''}">${x[3]}</span>` : ''}</button>`).join('');
+  if (d._h !== dh) { d._h = dh; d.innerHTML = dh; }
+  b.hidden = !q; if (q) { const bh = `<button class="row" style="width:100%;text-align:left" data-a="cart"><span class="grow"><b>${q} item${q > 1 ? 's' : ''}, ${inr(cartTotal())}</b><small>${new Set(st.cart.map(x => x.g)).size > 1 ? 'Shared by your table' : 'Not sent to the kitchen yet'}</small></span><span class="go">View cart</span></button>`; if (b._h !== bh) { b._h = bh; b.innerHTML = bh; b.classList.remove('pop'); b.offsetWidth; b.classList.add('pop'); } }
+}
+const cartTotal = () => st.cart.reduce((a, c) => a + c.q * priceOf(item(c.item), c.v), 0);
+
+// ---------- live state ----------
+const net = live((topic, ev) => { if (topic === 'menu') { loadMenu(); if (tok) soon(); } else if (tok) soon(); });
+let soonT; const soon = () => { clearTimeout(soonT); soonT = setTimeout(refresh, 120); };
+async function refresh() {
+  if (!tok || pend) return; const k = muts, r = await rpc('guest_state', { p_token: tok }, 1);
+  if (pend || k !== muts) return; if (r.error === 'no_guest') return leave(); if (!r.error) apply(r);
+}
+function leave() { tok = null; st = null; store.set(TK, null); if (isOpen()) closeSheet(); drawTop(); steppers(); boot(); }
+const SAY = { accepted: 'Your order is being made', ready: 'Your order is ready and on its way', served: 'Served. Enjoy!', cancelled: 'An order was cancelled' };
+function apply(n) {
+  const o = st; st = n;
+  if (o && o.sid === n.sid) {
+    for (const c of n.cart) if (c.g !== n.me) { const p = o.cart.find(x => x.id === c.id); if (!p || p.q < c.q) { const i = item(c.item); i && toast(`${guest(c.g).n} added ${i.n}`); break; } }
+    for (const x of n.orders) { const p = o.orders.find(y => y.id === x.id); if (!p && x.by !== me().n) toast(`${x.by} sent the order to the kitchen`); if (p && p.status !== x.status && SAY[x.status] && !(x.status === 'cancelled' && x.staff === me().n)) { toast(SAY[x.status], x.status === 'cancelled'); navigator.vibrate && x.status !== 'cancelled' && navigator.vibrate([80, 60, 80]); } }
+    if (o.label !== n.label) toast(`You've been moved to ${n.label}`);
+  }
+  if (M && n.v !== M.v) loadMenu();
+  net.set(['menu', 's-' + n.sid]); drawTop(); steppers();
+  if (n.closed) return thanks();
+  const s = sheetCls(); if (s === 'cart') drawCart(); else if (s === 'orders') drawOrders(); else if (s === 'call' && document.activeElement.tagName !== 'TEXTAREA') drawCall();
+}
+// Every change goes through one queue so quick taps can't get out of order.
+function mutate(guess, fn) {
+  guess && guess(); muts++; pend++; drawTop(); steppers(); if (sheetCls() === 'cart') drawCart();
+  return chain = chain.then(fn).catch(() => ({ error: 'net' })).then(r => { pend--; if (!r) return refresh(); if (r.error) { fail(r); if (!pend) refresh(); return r; } last = r; if (!pend) apply(r); return r; });
+}
+let last = null;
+const line = (s, id, v, note) => s.cart.find(c => c.g === s.me && c.item === id && c.v === v && c.note === note);
+function add(id, v = '', q = 1, note = '') {
+  mutate(() => { const l = line(st, id, v, note); l ? l.q = Math.min(20, l.q + q) : st.cart.push({ id: 'tmp' + Math.random(), g: st.me, item: id, v, note, q }); }, () => rpc('cart_add', { p_token: tok, p_item: id, p_variant: v, p_qty: q, p_note: note }));
+}
+function setQty(l, q) {
+  const { g, item: id, v, note } = l; mutate(() => { l.q = q; if (q < 1) st.cart = st.cart.filter(c => c !== l); }, () => { const real = String(l.id).startsWith('tmp') ? last && last.cart.find(c => c.g === g && c.item === id && c.v === v && c.note === note) : l; return real ? rpc('cart_qty', { p_token: tok, p_line: real.id, p_qty: q }, 2) : null; });
+}
+const MSG = { net: 'No connection. Check your internet and try again.', sold_out: 'That just sold out.', paused: 'The kitchen has paused new orders for a few minutes.', shut: "We're closed right now, so the order wasn't sent.", too_many: 'Too many at once. Give us a minute, or wave to our staff.', closed: 'This table has been closed.', too_late: 'The kitchen has already started on it. Please talk to our staff.', empty: 'Nothing to send yet.', cart_full: 'The cart is full. Send this order first.', bad_variant: 'That option is no longer available.' };
+function fail(r) {
+  if (r.error === 'no_guest') return leave(); if (r.error === 'closed') return refresh();
+  if (r.error === 'geo_again') { after = after || 'cart'; return askPlace('again'); }
+  toast(r.error === 'sold_out' && r.items ? `Sold out: ${r.items.join(', ')}. Remove to continue.` : MSG[r.error] || 'Something went wrong. Please try again.', true); if (r.error === 'sold_out') loadMenu();
+}
+
+// ---------- joining a table ----------
+const locate = () => new Promise(ok => {
+  if (!navigator.geolocation) return ok({ e: 'none' });
+  const good = p => ok({ lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy });
+  navigator.geolocation.getCurrentPosition(good, e => e.code === 1 ? ok({ e: 'denied' }) : navigator.geolocation.getCurrentPosition(good, e2 => ok({ e: e2.code === 1 ? 'denied' : 'none' }), { enableHighAccuracy: false, timeout: 9000, maximumAge: 120000 }), { enableHighAccuracy: true, timeout: 9000, maximumAge: 60000 });
+});
+const mark0 = () => `<div class="hero">${window.TM_MARK}</div>`;
+function welcome() {
+  if (!info || !info.label) return; const busy = info.busy && !invited;
+  sheet(`${mark0()}<div class="stack" style="text-align:center"><h2 class="sheet-h">Welcome to ${esc(info.label)}</h2>${invited ? `<p>Your friends have started an order. Join in and add what you'd like.</p>` : busy ? '' : `<p>Order from your phone and we'll bring it over. Your friends can scan the same code and order with you.</p>`}
+  ${busy ? codeForm() : `<button class="btn wide go" data-a="join">${invited ? 'Join the table' : 'Start ordering'}</button>`}${on(M && M.cafe.geo_on) ? `<p class="muted" style="font-size:14.5px">We'll check your location once to confirm you're at the cafe.</p>` : ''}<button class="link" data-a="close">Just look at the menu</button></div>`, { cls: 'join' });
+}
+const codeForm = err => `<p>Someone at this table is already ordering. Enter the table code from their phone to join them.</p><form id="cf" class="stack"><input class="code4" name="c" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required aria-label="Table code"><p class="err">${err || ''}</p><button class="btn wide go">Join the table</button></form><p class="muted" style="font-size:14.5px">Not your group? Ask our staff to clear the table for you.</p>`;
+function askPlace(why, metres) {
+  const T = { denied: ['Turn on location to order', `We only take table orders from inside the cafe. Allow location for this site in your browser, then try again.`], none: ["We couldn't find your location", 'Make sure location is switched on in your phone, then try again.'], too_far: ['You seem to be away from the cafe', `Your phone says you're about ${metres > 1500 ? (metres / 1000).toFixed(1) + ' km' : metres + ' m'} away. Ordering only works at our tables in Durgapur.`], again: ["Quick check that you're still here", "It's been a while, so we need to confirm you're at the cafe."] }[why] || ['Check your location', 'We only take table orders from inside the cafe.'];
+  sheet(`<h2 class="sheet-h">${T[0]}</h2><div class="stack"><p>${T[1]}</p><button class="btn wide go" data-a="${tok ? 'verify' : 'join'}">${ic('pin')} Check my location</button><form id="pf" class="stack"><label>At the cafe and it still won't work? Ask our staff for today's cafe code.<input class="code4" name="p" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" autocomplete="off" required aria-label="Cafe code"></label><p class="err" id="pe"></p><button class="btn wide line">Use cafe code</button></form></div>`, { cls: 'place' });
+}
+const busyBtn = (b, t) => { if (b) { b.disabled = true; b.textContent = t; } };
+let code = '';
+async function join(b, extra = {}) {
+  if (sending) return; sending = true; busyBtn(b, 'One moment');
+  if (on(M && M.cafe.geo_on) && !pos && !extra.p_pass) { const p = await locate(); if (p.e) { sending = false; return askPlace(p.e); } pos = p; }
+  const pass = extra.p_pass || null, r = await rpc('join_table', { p_table: TABLE, p_code: code || invited || null, p_name: store.get('tm:name'), p_lat: pos ? pos.lat : null, p_lng: pos ? pos.lng : null, p_acc: pos ? pos.acc : null, p_pass: pass });
+  sending = false;
+  if (r.token) { tok = r.token; store.set(TK, tok); invited = ''; code = ''; passKeep = null; history.replaceState(null, '', '/?t=' + TABLE); await refresh(); closeSheet(); toast(st && st.guests.length > 1 ? "You're in. Add what you'd like." : `You're at ${st ? st.label : 'the table'}. Add what you'd like.`); const a = after; after = null; if (typeof a === 'function') a(); return; }
+  if (r.error === 'code_needed' || r.error === 'bad_code' || (r.error === 'wait' && !pass)) { passKeep = pass; const was = code || invited; invited = ''; code = ''; return sheet(`${mark0()}<div class="stack" style="text-align:center"><h2 class="sheet-h">Join ${esc(info.label)}</h2>${codeForm(r.error === 'wait' ? 'Too many tries. Wait 10 minutes or ask our staff.' : r.error === 'bad_code' && was ? "That code isn't right. Check the phone that started the order." : '')}</div>`, { cls: 'code' }); }
+  if (r.error === 'too_far') { pos = null; return askPlace('too_far', r.metres); }
+  if (r.error === 'geo_needed') return askPlace('none');
+  if (r.error === 'bad_pass' || r.error === 'wait') { if (sheetCls() !== 'place') askPlace('none'); $('#pe').textContent = r.error === 'wait' ? 'Too many tries. Wait 10 minutes or ask our staff.' : "That code isn't right. It changes every day."; $$('.place button').forEach(x => x.disabled = false); return; }
+  if (r.error === 'bad_table') { closeSheet(); return toast('This table code is no longer in use. Please ask our staff.', true); }
+  closeSheet(); toast(r.error === 'full' ? 'This table is full.' : MSG[r.error] || 'Something went wrong. Please try again.', true);
+}
+let passKeep = null;
+async function verify(b, pass) {
+  busyBtn(b, 'Checking'); let p = {}; if (!pass) { p = await locate(); if (p.e) return askPlace(p.e); }
+  const r = await rpc('verify_here', { p_token: tok, p_lat: p.lat || null, p_lng: p.lng || null, p_acc: p.acc || null, p_pass: pass || null });
+  if (r.ok) { closeSheet(); toast('Thanks, you can carry on ordering.'); const a = after; after = null; if (a === 'cart') openCart(); return; }
+  if (r.error === 'too_far') return askPlace('too_far', r.metres); askPlace('again'); $('#pe').textContent = r.error === 'wait' ? 'Too many tries. Wait 10 minutes or ask our staff.' : r.error === 'bad_pass' ? "That code isn't right. It changes every day." : MSG[r.error] || '';
+}
+document.addEventListener('submit', e => {
+  e.preventDefault(); const f = e.target, b = $('button', f);
+  if (f.id === 'cf') { code = f.c.value; join(b, passKeep ? { p_pass: passKeep } : {}); }
+  if (f.id === 'pf') tok ? verify(b, f.p.value) : join(b, { p_pass: f.p.value });
+  if (f.id === 'nf') { const n = f.n.value.trim(); if (!n) return; store.set('tm:name', n); rpc('set_name', { p_token: tok, p_name: n }, 1).then(r => { if (r.error) return fail(r); refresh(); toast('Name saved'); }); closeSheet(); }
+});
+const need = f => { if (st && !st.closed) return f(); if (!TABLE || !info || info.error) return toast('Scan the QR code on your table to order.'); after = f; welcome(); };
+
+// ---------- sheets ----------
+const QUICK = { drink: ['Less sugar', 'No sugar', 'Less ice'], food: ['Less spicy', 'Extra spicy', 'No onion'] };
+function openItem(id) {
+  const i = item(id); if (!i) return; const c = M.cats.find(x => x.id === i.c) || {}; const drink = /chai|coffee|shake|mojito|lassi|smoothie/i.test(c.name);
+  pick = { id, q: 1, v: i.v ? (vegOnly ? i.v.find(v => v.t === 'veg') : i.v[0]).n : '', drink }; const pic = i.img || c.img;
+  sheet(`${pic ? `<img class="heroimg ${imgCls(pic)}" src="${img(pic)}" alt="">` : ''}<h2 class="sheet-h">${esc(i.n)}</h2><div class="stack"><p>${dot(i.t)} ${esc(i.d || '')}</p>${!i.t && !i.v ? '<p class="muted">Ask our staff if this is veg or non-veg.</p>' : ''}
+  ${i.v ? `<div role="radiogroup" aria-label="Choose one">${i.v.filter(v => !vegOnly || v.t === 'veg').map(v => `<label class="opt"><input type="radio" name="v" value="${esc(v.n)}" ${v.n === pick.v ? 'checked' : ''}>${dot(v.t)} ${esc(v.n)}<b>${inr(v.p)}</b></label>`).join('')}</div>` : ''}
+  ${i.off ? '<p class="err">Sold out today.</p>' : `<div class="chips">${QUICK[drink ? 'drink' : 'food'].map(t => `<button type="button" data-a="chip" data-t="${t}">${t}</button>`).join('')}</div><label>Note for the kitchen<input id="inote" maxlength="120" placeholder="Anything we should know?" autocomplete="off"></label></div><div class="foot-btn row"><span class="step big"><button data-a="pq" data-d="-1" aria-label="One less">${ic('minus')}</button><b id="pq">1</b><button data-a="pq" data-d="1" aria-label="One more">${ic('plus')}</button></span><button class="btn grow go" data-a="pickadd" id="pa"></button>`}</div>`, { cls: 'item' });
+  drawPick(); $$('#sheet input[name=v]').forEach(r => r.addEventListener('change', () => { pick.v = r.value; drawPick(); }));
+}
+const drawPick = () => { const b = $('#pa'); if (b) { b.textContent = `Add for ${inr(pick.q * priceOf(item(pick.id), pick.v))}`; $('#pq').textContent = pick.q; } };
+const openCart = () => { sheet('', { cls: 'cart' }); drawCart(); };
+function drawCart() {
+  const n = $('#onote'); if (n) orderNote = n.value; const foc = n && document.activeElement === n, sel = foc && n.selectionStart;
+  if (!st.cart.length) return sheet(`<h2 class="sheet-h">Table cart</h2><div class="stack"><p>Nothing here yet. Whatever anyone at ${esc(st.label)} adds shows up here, so you can send it as one order.</p><button class="btn wide" data-a="close">Browse the menu</button></div>`, { cls: 'cart' });
+  const by = st.guests.filter(g => st.cart.some(c => c.g === g.id)), multi = st.guests.filter(g => !g.s).length > 1;
+  const can = st.open && !on(M.cafe.paused) || me().s;
+  sheet(`<h2 class="sheet-h">Table cart</h2>${by.map(g => `${multi ? `<p class="who">${av(g, 's')} ${esc(g.n)}${g.id === st.me ? ' (you)' : ''}</p>` : ''}${st.cart.filter(c => c.g === g.id).map(c => { const i = item(c.item), gone = !i || i.off; return `<div class="line ${gone ? 'gone' : ''}"><div class="grow"><p class="nm">${i ? esc(i.n) : 'Item removed from the menu'}</p><small>${[c.v, c.note].filter(Boolean).map(esc).join(', ')}${gone ? 'Sold out. Remove to continue.' : ''}</small></div><span class="step"><button data-a="lq" data-id="${c.id}" data-d="-1" aria-label="One less">${ic('minus')}</button><b>${c.q}</b><button data-a="lq" data-id="${c.id}" data-d="1" aria-label="One more">${ic('plus')}</button></span><span class="amt">${inr(c.q * priceOf(i, c.v))}</span></div>`; }).join('')}`).join('')}
+  <div class="stack" style="margin-top:16px"><label>Instructions for the whole order<textarea id="onote" rows="2" maxlength="300" placeholder="For example: serve the chai first">${esc(orderNote)}</textarea></label><div class="sum tot"><span>Total</span><span>${inr(cartTotal())}</span></div>${+M.cafe.tax_pct > 0 ? `<p class="muted">${esc(M.cafe.tax_label || 'Tax')} is added on the final bill.</p>` : ''}</div>
+  <div class="foot-btn"><button class="btn wide go" data-a="place" ${can && !sending ? '' : 'disabled'}>${sending ? 'Sending' : !st.open && !me().s ? "We're closed right now" : on(M.cafe.paused) && !me().s ? 'Kitchen has paused orders' : 'Place order'}</button></div>`, { cls: 'cart' });
+  if (foc) { const m = $('#onote'); m.focus(); m.setSelectionRange(sel, sel); }
+}
+async function place() {
+  if (sending) return; sending = true; const n = $('#onote'); if (n) orderNote = n.value; drawCart(); await chain;
+  reqId = reqId || Date.now().toString(36) + Math.random().toString(36).slice(2, 10); // same id on every retry, so an order can never be sent twice
+  const r = await rpc('place_order', { p_token: tok, p_req: reqId, p_note: orderNote }, 3); sending = false;
+  if (r.error) { if (r.error !== 'net') reqId = null; if (sheetCls() === 'cart') drawCart(); if (r.error === 'geo_again') after = 'cart'; return fail(r); }
+  reqId = null; orderNote = ''; const t = $('#onote'); if (t) t.value = ''; muts++; apply(r); openOrders(); toast('Order sent to the kitchen');
+}
+const cup = s => { const y = { new: 480, accepted: 420, ready: 365, served: 330 }[s]; return `<span class="fill"><svg viewBox="140 20 600 545" aria-hidden="true"><defs><clipPath id="bowl"><path d="M178 335C195 470 262 540 362 542C470 540 540 450 562 335Z"/></clipPath></defs><g clip-path="url(#bowl)"><rect class="tea" x="150" y="${y}" width="430" height="240" fill="#C9783A"/></g>${window.TM_MARK.replace(/^<svg[^>]*>|<\/svg>$/g, '')}</svg></span>`; };
+const STAT = { new: ['Sent', 'Waiting for our staff to confirm'], accepted: ['Being made', 'The kitchen is on it'], ready: ['Ready', 'On its way to you'], served: ['Served', 'Enjoy!'], cancelled: ['Cancelled', ''] };
+const openOrders = () => { sheet('', { cls: 'orders' }); drawOrders(); };
+const reqOf = t => st.reqs.find(r => r.type === t);
+function drawOrders() {
+  if (!st.orders.length) return sheet(`<h2 class="sheet-h">Orders and bill</h2><div class="stack"><p>You haven't ordered yet. Once you do, you can follow it here.</p><button class="btn wide" data-a="close">Browse the menu</button></div>`, { cls: 'orders' });
+  const b = st.bill, by = {}; st.orders.forEach(o => o.status !== 'cancelled' && o.items.forEach(i => { if (i.s !== 'cancelled') by[i.who] = (by[i.who] || 0) + i.p * i.q; }));
+  const ppl = Object.keys(by), act = st.orders.some(o => ['new', 'accepted', 'ready'].includes(o.status)), n = Math.max(1, st.guests.filter(g => !g.s).length), c = M.cafe;
+  const upi = c.upi_id && b.total > 0 ? `upi://pay?pa=${encodeURIComponent(c.upi_id)}&pn=${encodeURIComponent(c.upi_name || c.name)}&am=${b.total}&cu=INR&tn=${encodeURIComponent(st.label)}` : '';
+  sheet(`<h2 class="sheet-h">Orders and bill</h2>${st.orders.map(o => `<div class="ord"><div class="hd">${o.status === 'cancelled' ? '' : cup(o.status)}<div class="grow"><h3>${STAT[o.status][0]}</h3><p>${esc(o.status === 'cancelled' ? o.reason || '' : STAT[o.status][1])}</p><p class="muted" style="font-size:14px">Order ${o.n}, ${clock(o.at)}</p></div></div><ul>${o.items.map(i => `<li><span>${i.q} ×</span><span class="grow">${i.s === 'cancelled' ? `<s>${esc(i.name)}</s> not available` : esc(i.name)}${i.v ? ` (${esc(i.v)})` : ''}${i.note ? `<br><small class="muted">${esc(i.note)}</small>` : ''}</span><span>${i.s === 'cancelled' ? '' : inr(i.p * i.q)}</span></li>`).join('')}</ul>${o.note ? `<p class="muted" style="margin-top:8px">“${esc(o.note)}”</p>` : ''}<div class="row" style="margin-top:8px">${o.status === 'new' ? `<button class="link" data-a="cancel" data-id="${o.id}">Cancel order</button>` : `<button class="link" data-a="again" data-id="${o.id}">Order again</button>`}</div></div>`).join('')}
+  <div style="margin-top:20px"><h3 style="font-size:22px">Bill so far</h3><div class="sum"><span>Items</span><span>${inr(b.sub)}</span></div>${+b.tax ? `<div class="sum"><span>${esc(c.tax_label || 'Tax')} ${+b.tax_pct}%</span><span>${inr(b.tax)}</span></div>` : ''}<div class="sum tot"><span>Total</span><span>${inr(b.total)}</span></div>
+  ${b.total > 0 && ppl.length > 1 ? `<details style="margin:10px 0"><summary class="link">Split the bill</summary>${ppl.map(p => `<div class="sum"><span>${esc(p)}'s items</span><span>${inr(b.sub ? Math.round(by[p] / b.sub * b.total) : 0)}</span></div>`).join('')}<div class="sum muted"><span>Or equally between ${n}</span><span>${inr(Math.ceil(b.total / n))} each</span></div></details>` : ''}</div>
+  <div class="stack" style="margin-top:14px">${reqOf('bill') ? `<p><b>We're bringing your bill.</b> ${esc(reqOf('bill').note)}</p>` : b.total > 0 ? `<p>Ready to pay? Pick how, and we'll bring the bill.${act ? ' Some items are still on the way.' : ''}</p><div class="chips">${['UPI', 'Cash', 'Card'].map(p => `<button data-a="bill" data-p="${p}">${p}</button>`).join('')}</div>` : ''}${upi && !act ? `<a class="btn wide line" href="${esc(upi)}">Pay ${inr(b.total)} in your UPI app</a><p class="muted" style="font-size:14.5px">Show the payment screen to our staff so they can confirm it.</p>` : ''}</div>`, { cls: 'orders' });
+}
+const openCall = () => { sheet('', { cls: 'call' }); drawCall(); };
+function drawCall() {
+  const I = { waiter: 'bell', water: 'water', cutlery: 'fork', clean: 'clean' };
+  sheet(`<h2 class="sheet-h">What do you need?</h2><div class="stack"><div class="ask">${Object.keys(I).map(t => `<button data-a="ask" data-t="${t}" class="${reqOf(t) ? 'on' : ''}">${ic(reqOf(t) ? 'check' : I[t])}<span>${LABEL[t]}${reqOf(t) ? '<br><small>We\'ve been told. Coming!</small>' : ''}</span></button>`).join('')}</div><label>Something else<textarea id="askn" rows="2" maxlength="200" placeholder="Tell us what you need"></textarea></label><button class="btn wide" data-a="askn">Send to staff</button>${st.reqs.filter(r => r.type === 'other').map(r => `<p class="muted">Sent: “${esc(r.note)}”</p>`).join('')}</div>`, { cls: 'call' });
+}
+async function ask(t, note = '') { muts++; const r = await rpc('ask', { p_token: tok, p_type: t, p_note: note }, 1); if (r.error) { if (r.error === 'geo_again') after = null; return fail(r); } muts++; document.activeElement && document.activeElement.blur(); apply(r); toast('Our staff have been told'); }
+async function invite() {
+  const url = `${location.origin}/?t=${st.tcode}&c=${st.code}`;
+  sheet(`<h2 class="sheet-h">Order together</h2><div class="stack"><p>Friends can scan this, or scan the code on the table and enter the table code below.</p><div id="iq" style="min-height:200px"></div><p class="bigcode" aria-label="Table code">${esc(st.code)}</p>${navigator.share ? `<button class="btn wide" data-a="share" data-u="${esc(url)}">Send link to a friend</button>` : ''}<form id="nf"><label>Your name, so friends know who added what (optional)<span class="row" style="margin-top:5px"><input name="n" maxlength="20" value="${esc(me().n)}" autocomplete="given-name"><button class="btn line">Save</button></span></label></form></div>`, { cls: 'inv' });
+  try { const s = await qrSvg(url); $('#iq') && ($('#iq').innerHTML = s); } catch (e) {}
+}
+function thanks() {
+  if (sheetCls() === 'thanks') return; const c = M.cafe, some = st.orders.some(o => o.status !== 'cancelled'), ig = (c.instagram || '').replace(/^@/, ''); $('#cartbar').hidden = true; $('#dock').hidden = true;
+  sheet(`${mark0()}<div class="stack" style="text-align:center"><h2 class="sheet-h">${some ? 'Thank you for coming!' : 'This table has been closed'}</h2>${some ? `<p>Your bill was ${inr(st.bill.total)}.</p>` : '<p>Scan the table code again to start a new order.</p>'}<div id="rate" class="stack">${some && !st.rated ? rateHtml() : ''}</div>${ig ? `<p><a class="link" target="_blank" rel="noopener" href="https://instagram.com/${encodeURIComponent(ig)}">Follow @${esc(ig)} on Instagram</a></p>` : ''}<button class="link" data-a="done">Done</button></div>`, { cls: 'thanks', lock: true });
+}
+const rateHtml = () => `<p><b>How was it?</b></p><div class="stars">${[1, 2, 3, 4, 5].map(n => `<button data-a="star" data-n="${n}" class="${n <= stars ? 'on' : ''}" aria-label="${n} star${n > 1 ? 's' : ''}">${ic('star')}</button>`).join('')}</div>${stars ? `<textarea id="rc" rows="2" maxlength="500" placeholder="Anything you'd like to tell us?" aria-label="Your comment"></textarea><button class="btn wide" data-a="rate">Send feedback</button>` : ''}`;
+
+actions({
+  reload: loadMenu, start: welcome, join: (d, b) => join(b), verify: (d, b) => verify(b),
+  open: d => openItem(+d.id), veg: (d, b) => { vegOnly = !vegOnly; b.setAttribute('aria-pressed', vegOnly); drawItems(); },
+  jump: d => { const s = $('#c-' + d.id); if (s) { s.scrollIntoView({ behavior: 'auto', block: 'start' }); requestAnimationFrame(() => { s.scrollIntoView({ block: 'start' }); setTimeout(() => mark(d.id), 60); }); } },
+  add: d => { const i = item(+d.id); if (!i) return; if (i.v) return openItem(i.id); need(() => add(i.id)); },
+  less: d => { const ls = st.cart.filter(c => c.item === +d.id && c.g === st.me); if (ls.length > 1) return openCart(); if (ls[0]) setQty(ls[0], ls[0].q - 1); },
+  lq: d => { const l = st.cart.find(c => String(c.id) === d.id); if (l) setQty(l, Math.min(20, l.q + +d.d)); },
+  pq: d => { pick.q = Math.max(1, Math.min(20, pick.q + +d.d)); drawPick(); },
+  chip: (d, b) => { b.classList.toggle('on'); const t = $('#inote'), a = t.value.split(',').map(x => x.trim()).filter(Boolean), k = a.indexOf(d.t); k < 0 ? a.push(d.t) : a.splice(k, 1); t.value = a.join(', '); },
+  pickadd: () => { const p = { ...pick, note: $('#inote').value.trim() }; closeSheet(); need(() => { add(p.id, p.v, p.q, p.note); toast(`${item(p.id).n} added`); }); },
+  top: () => { closeSheet(); scrollTo({ top: 0, behavior: lite ? 'auto' : 'smooth' }); }, cart: openCart, orders: openOrders, call: openCall, place,
+  cancel: async (d, b) => { if (!b._s) { b._s = 1; b.textContent = 'Tap again to cancel'; return; } b.disabled = true; muts++; const r = await rpc('cancel_order', { p_token: tok, p_order: +d.id }, 1); if (r.error) { fail(r); return refresh(); } muts++; apply(r); toast('Order cancelled'); },
+  again: d => { const o = st.orders.find(x => x.id === +d.id); let n = 0; o.items.forEach(i => { const m = item(i.item); if (m && !m.off && i.s !== 'cancelled') { add(i.item, i.v, i.q, i.note); n++; } }); n ? openCart() : toast('Those items are not available right now.', true); },
+  bill: d => ask('bill', 'Paying by ' + d.p), ask: d => reqOf(d.t) ? toast('We already know. Coming!') : ask(d.t), askn: () => { const v = $('#askn').value.trim(); v ? ask('other', v) : $('#askn').focus(); },
+  invite, share: d => navigator.share({ title: 'TeaMax Cafe', text: `Join ${st.label} at TeaMax Cafe`, url: d.u }).catch(() => {}),
+  star: d => { const v = $('#rc') ? $('#rc').value : ''; stars = +d.n; $('#rate').innerHTML = rateHtml(); $('#rc').value = v; },
+  rate: async (d, b) => { b.disabled = true; const r = await rpc('rate', { p_token: tok, p_rating: stars, p_comment: $('#rc').value }, 1); if (r.error) { b.disabled = false; return toast(MSG.net, true); } const u = M.cafe.review_url; $('#rate').innerHTML = `<p><b>Thank you, that helps us.</b></p>${/^https:/.test(u) ? `<a class="btn wide sun" target="_blank" rel="noopener" href="${esc(u)}">Leave a Google review</a>` : ''}`; },
+  done: () => { st = null; tok = null; store.set(TK, null); info = info && { ...info, busy: false }; closeSheet(); net.set(['menu']); drawTop(); steppers(); },
+});
+
+async function boot() {
+  if (!TABLE) return; info = await rpc('table_info', { p_table: TABLE }, 3);
+  if (info.error) { if (info.error === 'bad_table') toast("This QR code isn't in use any more. Please ask our staff.", true); drawTop(); return; }
+  drawTop(); if (!tok) welcome();
+}
+if (M) { drawMenu(); drawTop(); }
+net.set(['menu']); net.start();
+const ready = loadMenu();
+if (tok) rpc('guest_state', { p_token: tok }, 3).then(async r => { if (r.error === 'no_guest') return leave(); if (r.error) { toast(MSG.net, true); return; } if (!M) await ready; if (M) apply(r); });
+else ready.then(boot);
+(async () => { for (;;) { await sleep(net.up ? 25000 : 6000); if (!document.hidden && tok) refresh(); } })();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { tok && refresh(); loadMenu(); } });
+addEventListener('online', () => tok && refresh());

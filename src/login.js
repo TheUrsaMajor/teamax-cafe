@@ -1,0 +1,13 @@
+import { $, esc, store, rpc } from './common.js';
+export const ERR = { net: 'No connection. Check the internet and try again.', auth: 'Please sign in again.', not_admin: 'Only an admin can do that.', bad_login: "That name and password don't match.", locked: 'Too many wrong tries. Wait 10 minutes.', bad_setup_code: "That setup code isn't right.", short_password: 'Too short. Admins need at least 8 characters, waiters at least 6.', already_done: 'Setup is already done. Sign in instead.', empty: 'Fill in the missing details.', pending: 'Some orders are still open. Mark them served or cancel them first.', busy: 'That table is in use.', gone: "That's already closed or moved.", too_late: "That order can't be changed any more.", has_bill: 'This table has a bill. Choose how they paid.', bad_discount: "The discount can't be more than the bill.", not_empty: 'Move or delete the items in this section first.', name_taken: 'Someone already has that name.', self: "You can't remove your own admin access.", bad_variant: 'Every option needs a name and a price.', bad_number: 'Check the numbers: one of them is not valid.', bad_time: 'Enter times like 10:00.', size: 'That photo is too big.', type: 'Use a JPG, PNG or WebP photo.' };
+export const msg = r => ERR[r.error] || 'Something went wrong. Please try again.';
+export async function login(admin, done) {
+  const logo = $('.logo').outerHTML, setup = admin && (await rpc('needs_setup', {}, 2)) === true;
+  $('#app').innerHTML = `<div class="login">${logo}<form class="stack"><h2 class="sheet-h">${setup ? 'Create your admin login' : admin ? 'Admin sign in' : 'Staff sign in'}</h2>${setup ? '<label>Setup code<input name="c" autocomplete="off" required></label>' : ''}<label>Name<input name="n" autocomplete="username" required maxlength="30"></label><label>${setup ? 'Choose a password (8 or more characters)' : 'Password or PIN'}<input name="p" type="password" autocomplete="${setup ? 'new-password' : 'current-password'}" required></label><p class="err"></p><button class="btn wide">${setup ? 'Create login' : 'Sign in'}</button></form></div>`;
+  $('form').onsubmit = async e => {
+    e.preventDefault(); const f = e.target, b = $('button', f); b.disabled = true;
+    const r = setup ? await rpc('first_setup', { p_code: f.c.value, p_name: f.n.value, p_secret: f.p.value }) : await rpc('staff_login', { p_name: f.n.value, p_secret: f.p.value }); b.disabled = false;
+    if (r.error) return $('.err', f).textContent = msg(r); if (admin && r.role !== 'admin') return $('.err', f).textContent = 'This login is for the waiter screen. Open /staff instead.';
+    store.set('tm:staff', r); done(r);
+  };
+}

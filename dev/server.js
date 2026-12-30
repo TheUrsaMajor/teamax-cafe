@@ -1,0 +1,13 @@
+// Local stand-in for the hosted backend: RPC over HTTP, realtime over WebSocket, static files.
+const http=require('http'),fs=require('fs'),path=require('path'),{Pool,Client}=require('pg'),{WebSocketServer}=require('ws');
+const PG={host:'/tmp/tmpg',user:'postgres',database:'teamax',port:5544};const pool=new Pool({...PG,max:20});const SITE=path.join(__dirname,process.env.SITE||'../dist'),UP=path.join(__dirname,'up');fs.mkdirSync(UP,{recursive:true});
+const T={html:'text/html',js:'text/javascript',css:'text/css',webp:'image/webp',svg:'image/svg+xml',woff2:'font/woff2',json:'application/json',png:'image/png'};
+const s=http.createServer((q,r)=>{const u=new URL(q.url,'http://x');const b=[];q.on('data',d=>b.push(d)).on('end',async()=>{const body=Buffer.concat(b);
+ if(u.pathname.startsWith('/rest/v1/rpc/')){const f=u.pathname.split('/').pop().replace(/\W/g,'');let c;try{const a=JSON.parse(body.toString()||'{}'),k=Object.keys(a);c=await pool.connect();await c.query('begin;set local role anon');
+   const vals=k.map(x=>Array.isArray(a[x])?a[x]:a[x]&&typeof a[x]=='object'?JSON.stringify(a[x]):a[x]);const o=await c.query(`select public.${f}(${k.map((x,i)=>`${x.replace(/\W/g,'')} => $${i+1}`).join(',')}) j`,vals);await c.query('commit');r.writeHead(200,{'content-type':'application/json'});r.end(JSON.stringify(o.rows[0].j))}
+  catch(e){c&&await c.query('rollback').catch(()=>{});r.writeHead(400,{'content-type':'application/json'});r.end(JSON.stringify({message:e.message}))}finally{c&&c.release()}return}
+ if(u.pathname=='/functions/v1/upload-image'){const n=Date.now()+'.webp';fs.writeFileSync(path.join(UP,n),body);r.writeHead(200,{'content-type':'application/json'});return r.end(JSON.stringify({url:'http://localhost:8787/up/'+n}))}
+ let p=u.pathname.startsWith('/up/')?path.join(UP,path.basename(u.pathname)):path.join(SITE,path.normalize(u.pathname));if(u.pathname=='/')p=path.join(SITE,'index.html');if(!path.extname(p))p+='.html';
+ fs.readFile(p,(e,d)=>{if(e){r.writeHead(404);return r.end('nf')}r.writeHead(200,{'content-type':T[path.extname(p).slice(1)]||'application/octet-stream'});r.end(d)})})});
+const w=new WebSocketServer({server:s});w.on('connection',c=>{c.t=new Set;c.on('message',m=>{const x=JSON.parse(m);if(x.event=='phx_join')c.t.add(x.topic);c.send(JSON.stringify({topic:x.topic,event:'phx_reply',payload:{status:'ok',response:{}},ref:x.ref}))})});
+(async()=>{const l=new Client(PG);await l.connect();await l.query('listen rt');l.on('notification',n=>{const x=JSON.parse(n.payload);for(const c of w.clients)if(c.t.has('realtime:'+x.t))c.send(JSON.stringify({topic:'realtime:'+x.t,event:'broadcast',payload:{event:x.e,payload:{},type:'broadcast'},ref:null}))});s.listen(8787,()=>console.log('up'))})();
