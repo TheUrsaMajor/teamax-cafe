@@ -34,11 +34,11 @@ const step = (i, big) => {
   if (!n) return `<button class="add" data-a="add" data-id="${i.id}" aria-label="Add ${esc(i.n)}">Add</button>`;
   return `<span class="step"><button data-a="less" data-id="${i.id}" aria-label="One less ${esc(i.n)}">${ic('minus')}</button><b>${n}</b><button data-a="add" data-id="${i.id}" aria-label="One more ${esc(i.n)}">${ic('plus')}</button></span>`;
 };
-// Add-ons shown on the card itself, for items with nothing else to choose. Ticked before Add: goes in with it. Ticked after: changes the one in the cart.
+// Add-ons shown on the card itself, in one tap. Ticked before Add: goes in with it, or is already ticked in the choice box. Ticked after: changes the one in the cart.
 const want = {}, mine = i => st ? st.cart.filter(c => c.item === i.id && c.g === st.me) : [];
-const quick = i => { const xs = i.v || i.off ? [] : addonsOf(i).slice(0, 2), ls = xs.length ? mine(i) : [], on = ls.length === 1 ? ls[0].a || [] : ls.length ? [] : want[i.id] || []; return ls.length > 1 ? '' : xs.map(x => `<button class="qx ${on.includes(x.n) ? 'on' : ''}" aria-pressed="${on.includes(x.n)}" data-a="qx" data-id="${i.id}" data-x="${esc(x.n)}">${ic(on.includes(x.n) ? 'check' : 'plus')}${esc(x.n)} ${inr(x.p)}</button>`).join(''); };
+const quick = i => { const xs = i.off ? [] : addonsOf(i).slice(0, 2), ls = xs.length ? mine(i) : [], on = ls.length === 1 ? ls[0].a || [] : ls.length ? [] : want[i.id] || []; return ls.length > 1 ? '' : xs.map(x => `<button class="qx ${on.includes(x.n) ? 'on' : ''}" aria-pressed="${on.includes(x.n)}" data-a="qx" data-id="${i.id}" data-x="${esc(x.n)}">${ic(on.includes(x.n) ? 'check' : 'plus')}${esc(x.n)} ${inr(x.p)}</button>`).join(''); };
 const pr = i => i.v ? '<small>From</small> ' + inr(Math.min(...i.v.map(v => v.p))) : inr(i.p);
-const card = i => `<article class="it ${i.off ? 'off' : ''}" id="i-${i.id}"><div class="grow" ><div data-a="open" data-id="${i.id}">${dot(i.t)}${i.v ? dot('veg') + ' ' + dot('nonveg') : ''} <h3>${esc(i.n)}</h3>${i.tag ? `<span class="tagl">${esc(i.tag)}</span>` : ''}<p class="d">${esc(i.d || '')}</p></div>${!i.v && addonsOf(i).length ? `<div class="qxs" data-quick="${i.id}">${quick(i)}</div>` : ''}<div class="foot"><span class="p">${pr(i)}</span><span class="act">${i.off ? '' : `<button class="cz" data-a="open" data-id="${i.id}" aria-label="Customise ${esc(i.n)}">Customise</button>`}<span data-step="${i.id}">${step(i)}</span></span></div></div></article>`;
+const card = i => `<article class="it ${i.off ? 'off' : ''}" id="i-${i.id}"><div class="grow" ><div data-a="open" data-id="${i.id}">${dot(i.t)}${i.v ? dot('veg') + ' ' + dot('nonveg') : ''} <h3>${esc(i.n)}</h3>${i.tag ? `<span class="tagl">${esc(i.tag)}</span>` : ''}<p class="d">${esc(i.d || '')}</p></div>${addonsOf(i).length ? `<div class="qxs" data-quick="${i.id}">${quick(i)}</div>` : ''}<div class="foot"><span class="p">${pr(i)}</span><span class="act">${i.off ? '' : `<button class="cz" data-a="open" data-id="${i.id}" aria-label="Customise ${esc(i.n)}">Customise</button>`}<span data-step="${i.id}">${step(i)}</span></span></div></div></article>`;
 const isVeg = i => i.t === 'veg' || (i.v && i.v.some(v => v.t === 'veg'));
 const match = i => (!vegOnly || isVeg(i)) && (!query || (i.n + ' ' + (i.d || '') + ' ' + (M.cats.find(c => c.id === i.c) || {}).name).toLowerCase().includes(query));
 function drawItems() {
@@ -207,10 +207,10 @@ const need = f => { if (st && !st.closed) return f(); if (!TABLE || !info || inf
 const QUICK = { drink: ['Less sugar', 'No sugar', 'Less ice'], food: ['Less spicy', 'Extra spicy', 'No onion'] };
 function openItem(id) {
   const i = item(id); if (!i) return; const c = M.cats.find(x => x.id === i.c) || {}; const drink = /chai|coffee|shake|mojito|lassi|smoothie/i.test(c.name);
-  pick = { id, q: 1, v: i.v ? (vegOnly ? i.v.find(v => v.t === 'veg') : i.v[0]).n : '', drink }; const xs = addonsOf(i); pick.a = [];
+  pick = { id, q: 1, v: i.v ? (vegOnly ? i.v.find(v => v.t === 'veg') : i.v[0]).n : '', drink }; const xs = addonsOf(i); pick.a = (want[id] || []).filter(n => xs.some(x => x.n === n));
   sheet(`<h2 class="sheet-h">${esc(i.n)}</h2><div class="stack"><p>${dot(i.t)} ${esc(i.d || '')}</p>${!i.t && !i.v ? '<p class="muted">Ask our staff if this is veg or non-veg.</p>' : ''}
   ${i.v ? `<div role="radiogroup" aria-label="Choose one">${i.v.filter(v => !vegOnly || v.t === 'veg').map(v => `<label class="opt"><input type="radio" name="v" value="${esc(v.n)}" ${v.n === pick.v ? 'checked' : ''}>${dot(v.t)} ${esc(v.n)}<b>${inr(v.p)}</b></label>`).join('')}</div>` : ''}
-  ${xs.length && !i.off ? `<div role="group" aria-label="Add extras"><p><b>Add extras</b></p>${xs.map(x => `<label class="opt"><input type="checkbox" name="x" value="${esc(x.n)}">${esc(x.n)}<b>+ ${inr(x.p)}</b></label>`).join('')}</div>` : ''}
+  ${xs.length && !i.off ? `<div role="group" aria-label="Add extras"><p><b>Add extras</b></p>${xs.map(x => `<label class="opt"><input type="checkbox" name="x" value="${esc(x.n)}" ${pick.a.includes(x.n) ? 'checked' : ''}>${esc(x.n)}<b>+ ${inr(x.p)}</b></label>`).join('')}</div>` : ''}
   ${i.off ? '<p class="err">Sold out today.</p>' : `<div class="chips">${QUICK[drink ? 'drink' : 'food'].filter(t => !(/ice/.test(t) && /^chai|hot/i.test(c.name))).map(t => `<button type="button" data-a="chip" data-t="${t}">${t}</button>`).join('')}</div><label>Note for the kitchen<input id="inote" maxlength="120" placeholder="Anything we should know?" autocomplete="off"></label></div><div class="foot-btn row"><span class="step big"><button data-a="pq" data-d="-1" aria-label="One less">${ic('minus')}</button><b id="pq">1</b><button data-a="pq" data-d="1" aria-label="One more">${ic('plus')}</button></span><button class="btn grow go" data-a="pickadd" id="pa"></button>`}</div>`, { cls: 'item' });
   drawPick(); $$('#sheet input[name=v]').forEach(r => r.addEventListener('change', () => { pick.v = r.value; drawPick(); }));
   $$('#sheet input[name=x]').forEach(r => r.addEventListener('change', () => { pick.a = $$('#sheet input[name=x]:checked').map(x => x.value); drawPick(); }));
@@ -295,9 +295,8 @@ actions({
   open: d => openItem(+d.id), veg: (d, b) => { vegOnly = !vegOnly; b.setAttribute('aria-pressed', vegOnly); drawItems(); toMenuTop(); },
   jump: d => { closeSheet(); goTo('c-' + d.id); }, toitem: d => { closeSheet(); goTo('i-' + d.id, true); }, browse: openBrowse,
   fold,
-  add: d => { const i = item(+d.id); if (!i) return; if (i.v) return openItem(i.id);
-    // + on something already in the cart adds one more of the same, with its note and add-ons
-    const ls = st ? st.cart.filter(c => c.item === i.id && c.g === st.me) : []; if (ls.length === 1 && valid(ls[0])) return ls[0].q < 20 && setQty(ls[0], ls[0].q + 1); if (ls.length > 1) return openCart(); need(() => { const a = (want[i.id] || []).filter(n => addonsOf(i).some(x => x.n === n)); delete want[i.id]; add(i.id, '', 1, '', a); }); },
+  add: d => { const i = item(+d.id); if (!i) return;     // + on something already in the cart adds one more of the same, with its note and add-ons
+    const ls = st ? st.cart.filter(c => c.item === i.id && c.g === st.me) : []; if (ls.length === 1 && valid(ls[0])) return ls[0].q < 20 && setQty(ls[0], ls[0].q + 1); if (ls.length > 1) return openCart(); if (i.v) return openItem(i.id); need(() => { const a = (want[i.id] || []).filter(n => addonsOf(i).some(x => x.n === n)); delete want[i.id]; add(i.id, '', 1, '', a); }); },
   qx: d => { const i = item(+d.id), ls = mine(i), flip = a => a.includes(d.x) ? a.filter(n => n !== d.x) : [...a, d.x].sort(); if (ls.length > 1) return openCart();
     if (!ls.length) { want[i.id] = flip(want[i.id] || []); return steppers(); }
     const l = ls[0], { q, note } = l, a = flip(l.a || []); setQty(l, 0); add(i.id, l.v || '', q, note || '', a); toast(a.includes(d.x) ? `${d.x} added` : `${d.x} removed`); },
@@ -305,7 +304,7 @@ actions({
   lq: d => { const l = st.cart.find(c => String(c.id) === d.id); if (l) setQty(l, Math.min(20, l.q + +d.d)); },
   pq: d => { pick.q = Math.max(1, Math.min(20, pick.q + +d.d)); drawPick(); },
   chip: (d, b) => { b.classList.toggle('on'); const t = $('#inote'), a = t.value.split(',').map(x => x.trim()).filter(Boolean), k = a.indexOf(d.t); k < 0 ? a.push(d.t) : a.splice(k, 1); t.value = a.join(', '); },
-  pickadd: () => { const p = { ...pick, note: $('#inote').value.trim() }; closeSheet(); need(() => { add(p.id, p.v, p.q, p.note, p.a); toast(`${item(p.id).n} added`); }); },
+  pickadd: () => { const p = { ...pick, note: $('#inote').value.trim() }; closeSheet(); need(() => { delete want[p.id]; add(p.id, p.v, p.q, p.note, p.a); toast(`${item(p.id).n} added`); }); },
   cart: openCart, orders: openOrders, call: openCall, place,
   cancel: async (d, b) => { if (!b._s) { b._s = 1; b.textContent = 'Tap again to cancel'; return; } b.disabled = true; muts++; const r = await rpc('cancel_order', { p_token: tok, p_order: +d.id }, 1); if (r.error) { fail(r); return refresh(); } muts++; apply(r); toast('Order cancelled'); },
   again: d => { const o = st.orders.find(x => x.id === +d.id); let n = 0; o.items.forEach(i => { const m = item(i.item); if (m && !m.off && i.s !== 'cancelled') { add(i.item, i.v, i.q, i.note, i.a || []); n++; } }); n ? openCart() : toast('Those items are not available right now.', true); },
