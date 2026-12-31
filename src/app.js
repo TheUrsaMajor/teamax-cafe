@@ -34,8 +34,11 @@ const step = (i, big) => {
   if (!n) return `<button class="add" data-a="add" data-id="${i.id}" aria-label="Add ${esc(i.n)}">Add</button>`;
   return `<span class="step"><button data-a="less" data-id="${i.id}" aria-label="One less ${esc(i.n)}">${ic('minus')}</button><b>${n}</b><button data-a="add" data-id="${i.id}" aria-label="One more ${esc(i.n)}">${ic('plus')}</button></span>`;
 };
+// Add-ons shown on the card itself, for items with nothing else to choose. Ticked before Add: goes in with it. Ticked after: changes the one in the cart.
+const want = {}, mine = i => st ? st.cart.filter(c => c.item === i.id && c.g === st.me) : [];
+const quick = i => { const xs = i.v || i.off ? [] : addonsOf(i).slice(0, 2), ls = xs.length ? mine(i) : [], on = ls.length === 1 ? ls[0].a || [] : ls.length ? [] : want[i.id] || []; return ls.length > 1 ? '' : xs.map(x => `<button class="qx ${on.includes(x.n) ? 'on' : ''}" aria-pressed="${on.includes(x.n)}" data-a="qx" data-id="${i.id}" data-x="${esc(x.n)}">${ic(on.includes(x.n) ? 'check' : 'plus')}${esc(x.n)} ${inr(x.p)}</button>`).join(''); };
 const pr = i => i.v ? '<small>From</small> ' + inr(Math.min(...i.v.map(v => v.p))) : inr(i.p);
-const card = i => `<article class="it ${i.off ? 'off' : ''}" id="i-${i.id}"><div class="grow" ><div data-a="open" data-id="${i.id}">${dot(i.t)}${i.v ? dot('veg') + ' ' + dot('nonveg') : ''} <h3>${esc(i.n)}</h3>${i.tag ? `<span class="tagl">${esc(i.tag)}</span>` : ''}<p class="d">${esc(i.d || '')}</p></div><div class="foot"><span class="p">${pr(i)}</span><span class="act">${i.off ? '' : `<button class="cz" data-a="open" data-id="${i.id}" aria-label="Customise ${esc(i.n)}">Customise</button>`}<span data-step="${i.id}">${step(i)}</span></span></div></div></article>`;
+const card = i => `<article class="it ${i.off ? 'off' : ''}" id="i-${i.id}"><div class="grow" ><div data-a="open" data-id="${i.id}">${dot(i.t)}${i.v ? dot('veg') + ' ' + dot('nonveg') : ''} <h3>${esc(i.n)}</h3>${i.tag ? `<span class="tagl">${esc(i.tag)}</span>` : ''}<p class="d">${esc(i.d || '')}</p></div>${!i.v && addonsOf(i).length ? `<div class="qxs" data-quick="${i.id}">${quick(i)}</div>` : ''}<div class="foot"><span class="p">${pr(i)}</span><span class="act">${i.off ? '' : `<button class="cz" data-a="open" data-id="${i.id}" aria-label="Customise ${esc(i.n)}">Customise</button>`}<span data-step="${i.id}">${step(i)}</span></span></div></div></article>`;
 const isVeg = i => i.t === 'veg' || (i.v && i.v.some(v => v.t === 'veg'));
 const match = i => (!vegOnly || isVeg(i)) && (!query || (i.n + ' ' + (i.d || '') + ' ' + (M.cats.find(c => c.id === i.c) || {}).name).toLowerCase().includes(query));
 function drawItems() {
@@ -73,7 +76,7 @@ function spy() {
   $$('.cat,.sp').forEach(s => io.observe(s));
 }
 function mark(id) { const b = $(`#rail button[data-id="${id}"]`); if (!b || b.classList.contains('on')) return; $$('#rail .on').forEach(x => x.classList.remove('on')); b.classList.add('on'); const r = $('#rail'); r.scrollTo({ top: b.offsetTop - r.clientHeight / 3, behavior: lite ? 'auto' : 'smooth' }); }
-const steppers = () => $$('[data-step]').forEach(e => { const i = item(+e.dataset.step); if (!i) return; const h = step(i); if (e._h !== h) { e._h = h; e.innerHTML = h; } });
+const steppers = () => $$('[data-step]').forEach(e => { const i = item(+e.dataset.step); if (!i) return; const h = step(i); if (e._h !== h) { e._h = h; e.innerHTML = h; } }) || $$('[data-quick]').forEach(e => { const i = item(+e.dataset.quick); if (!i) return; const h = quick(i); if (e._h !== h) { e._h = h; e.innerHTML = h; } });
 
 // A photo that fails to load disappears instead of leaving a broken box.
 document.addEventListener('error', e => { if (e.target.tagName === 'IMG') e.target.remove(); }, true);
@@ -294,7 +297,10 @@ actions({
   fold,
   add: d => { const i = item(+d.id); if (!i) return; if (i.v) return openItem(i.id);
     // + on something already in the cart adds one more of the same, with its note and add-ons
-    const ls = st ? st.cart.filter(c => c.item === i.id && c.g === st.me) : []; if (ls.length === 1 && valid(ls[0])) return ls[0].q < 20 && setQty(ls[0], ls[0].q + 1); if (ls.length > 1) return openCart(); need(() => add(i.id)); },
+    const ls = st ? st.cart.filter(c => c.item === i.id && c.g === st.me) : []; if (ls.length === 1 && valid(ls[0])) return ls[0].q < 20 && setQty(ls[0], ls[0].q + 1); if (ls.length > 1) return openCart(); need(() => { const a = (want[i.id] || []).filter(n => addonsOf(i).some(x => x.n === n)); delete want[i.id]; add(i.id, '', 1, '', a); }); },
+  qx: d => { const i = item(+d.id), ls = mine(i), flip = a => a.includes(d.x) ? a.filter(n => n !== d.x) : [...a, d.x].sort(); if (ls.length > 1) return openCart();
+    if (!ls.length) { want[i.id] = flip(want[i.id] || []); return steppers(); }
+    const l = ls[0], { q, note } = l, a = flip(l.a || []); setQty(l, 0); add(i.id, l.v || '', q, note || '', a); toast(a.includes(d.x) ? `${d.x} added` : `${d.x} removed`); },
   less: d => { const ls = st.cart.filter(c => c.item === +d.id && c.g === st.me); if (ls.length > 1) return openCart(); if (ls[0]) setQty(ls[0], ls[0].q - 1); },
   lq: d => { const l = st.cart.find(c => String(c.id) === d.id); if (l) setQty(l, Math.min(20, l.q + +d.d)); },
   pq: d => { pick.q = Math.max(1, Math.min(20, pick.q + +d.d)); drawPick(); },
