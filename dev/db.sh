@@ -6,6 +6,6 @@ su postgres -c "$B/pg_ctl -D $D/data status >/dev/null || $B/pg_ctl -D $D/data -
 P="psql -h $D -p 5544 -U postgres -v ON_ERROR_STOP=1 -q"
 $P -c "drop database if exists teamax with (force)" -c "create database teamax"
 $P -d postgres -c "drop role if exists anon" -c "drop role if exists authenticated" -c "drop role if exists service_role" 
-cd "$(dirname "$0")/.."; $P -d teamax -f dev/stub.sql -f db/01_schema.sql -f db/02_seed.sql -f db/03_extras_and_groups.sql
+cd "$(dirname "$0")/.."; $P -d teamax -f dev/stub.sql -f db/01_schema.sql -f db/02_seed.sql -f db/03_extras_and_groups.sql -f db/04_many_tables.sql
 $P -d teamax -c "update settings set setup_hash=extensions.crypt('LOCAL-TEST',extensions.gen_salt('bf',4)), data=data||'{\"enforce_hours\":\"false\"}'"
 [ "$TABLES" = 6 ] || $P -d teamax -c "insert into tables(label,sort) select 'Table '||g,g from generate_series(7,10) g"

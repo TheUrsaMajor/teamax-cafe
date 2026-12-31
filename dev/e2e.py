@@ -57,16 +57,16 @@ async def main():
     await a.wait_for_timeout(500);ok(sql('select count(*) from orders')=='1','two people pressing Place order together makes one order')
     ok(sql('select subtotal from orders')=='204.00','order total from database prices: '+sql('select subtotal from orders'))
     await w.screenshot(path='/home/claude/teamax/build/w_alert.png');ok('<b>no mayo</b>' in await w.inner_text('#alert'),'typed code is shown as plain text')
-    await w.click('#alert [data-a=to]');await vis(a,'Being made');ok(True,'customer sees Being made live')
+    await w.wait_for_timeout(450);await w.click('#alert [data-a=to]');await vis(a,'Being made');ok(True,'customer sees Being made live')
     await a.screenshot(path='/home/claude/teamax/build/track.png')
-    await a.click('[data-a=close]');await a.wait_for_timeout(300);await a.click('#dock [data-a=call]');await a.wait_for_timeout(300);await a.click('[data-t=waiter]');await expect(w.locator('#alert .say')).to_contain_text('Call the waiter',timeout=5000);await w.screenshot(path='/home/claude/teamax/build/w_req.png');await w.click('#alert [data-a=did]');ok(True,'call waiter reaches staff')
+    await a.click('[data-a=close]');await a.wait_for_timeout(300);await a.click('#dock [data-a=call]');await a.wait_for_timeout(300);await a.click('[data-t=waiter]');await expect(w.locator('#alert .say')).to_contain_text('Call the waiter',timeout=5000);await w.screenshot(path='/home/claude/teamax/build/w_req.png');await w.wait_for_timeout(450);await w.click('#alert [data-a=did]');ok(True,'call waiter reaches staff')
     # second order + board screenshot
-    await d.locator('.add').nth(3).click();await d.wait_for_timeout(300);await d.click('#cartbar button');await d.click('[data-a=place]');await expect(w.locator('#alert .big')).to_have_text('Table 7',timeout=5000);await w.click('#alert [data-a=later]');await w.wait_for_timeout(300);await w.screenshot(path='/home/claude/teamax/build/w_board.png')
+    await d.locator('.add').nth(3).click();await d.wait_for_timeout(300);await d.click('#cartbar button');await d.click('[data-a=place]');await expect(w.locator('#alert .big')).to_have_text('Table 7',timeout=5000);await w.wait_for_timeout(450);await w.click('#alert [data-a=later]');await w.wait_for_timeout(300);await w.screenshot(path='/home/claude/teamax/build/w_board.png')
     # item unavailable
     await w.locator('.tick.accepted li:has-text("Green Tea") .tk').click();await w.click('[data-a=nos]>>nth=1');await a.wait_for_timeout(600);ok(sql("select subtotal from orders where table_label='Table 4'")=='189.00','removing an item fixes the bill')
     await w.locator('.tick.accepted [data-a=to]').click();await w.locator('.tick.ready [data-a=to]').click();await w.wait_for_timeout(400);ok(sql("select status from orders where table_label='Table 4'")=='served','order goes to served')
     # bill + close
-    await a.click('[data-a=close]');await a.wait_for_timeout(300);await a.click('#dock [data-a=orders]');await a.wait_for_timeout(300);await a.click('details summary');await a.screenshot(path='/home/claude/teamax/build/bill.png');await a.click('[data-p=UPI]');await expect(w.locator('#alert .say')).to_contain_text('Paying by UPI',timeout=5000);await w.click('#alert [data-a=did]');ok(True,'bill request with payment method')
+    await a.click('[data-a=close]');await a.wait_for_timeout(300);await a.click('#dock [data-a=orders]');await a.wait_for_timeout(300);await a.click('details summary');await a.screenshot(path='/home/claude/teamax/build/bill.png');await a.click('[data-p=UPI]');await expect(w.locator('#alert .say')).to_contain_text('Paying by UPI',timeout=5000);await w.wait_for_timeout(450);await w.click('#alert [data-a=did]');ok(True,'bill request with payment method')
     await w.click('[data-t=tables]');await w.wait_for_timeout(300);await w.screenshot(path='/home/claude/teamax/build/w_tables.png');await w.click('.tb:has-text("Table 4")');await w.fill('#disc','9');await w.wait_for_timeout(300);await w.screenshot(path='/home/claude/teamax/build/w_close.png');await w.click('[data-m=upi]');await vis(a,'Thank you for coming');await vis(q,'Thank you for coming');ok(sql("select total from sessions where pay_method='upi'")=='180.00','table closed with discount, total 180')
     await a.click('[data-n="5"]');await a.fill('#rc','Loved it');await a.screenshot(path='/home/claude/teamax/build/thanks.png');await a.click('[data-a=rate]');await vis(a,'Thank you, that helps us');ok(sql('select rating from feedback')=='5','feedback saved')
     # old phone cannot order after close
@@ -75,7 +75,7 @@ async def main():
     await w.click('.tb:has-text("Table 2")')
     async with w.context.expect_page() as pi: await w.click('[data-a=take]')
     s=await pi.value;await s.wait_for_timeout(900);await s.locator('.add').nth(0).click();await s.wait_for_timeout(300);await s.click('#cartbar button');await s.click('[data-a=place]');await vis(s,'Order sent');ok(True,'waiter takes order for a table');await s.close()
-    await w.click('#alert [data-a=to]');await w.wait_for_timeout(300)
+    await w.wait_for_timeout(450);await w.click('#alert [data-a=to]');await w.wait_for_timeout(300)
     await w.click('.tb:has-text("Table 2")');await w.click('[data-a=mv]');await w.click('[data-a=mvto]:has-text("Table 9")');await w.wait_for_timeout(400);ok(sql("select table_label from orders order by id desc limit 1")=='Table 9','move table')
     # offline
     await d.click('[data-a=close]');await d.wait_for_timeout(400);await d.context.set_offline(True);await d.locator('.add').nth(5).evaluate('e=>e.click()');await vis(d,'No connection');await d.context.set_offline(False);ok(True,'offline is explained')

@@ -1,9 +1,10 @@
 import { $, $$, esc, inr, img, store, sleep, rpc, live, toast, clock, ic, dot, sheet, closeSheet, isOpen, sheetCls, qrSvg, LABEL, actions, lite, extras } from './common.js';
+import { browse, fold, imgCls } from './browse.js';
 
 const qs = new URLSearchParams(location.search), hash = new URLSearchParams(location.hash.slice(1));
 const TABLE = (qs.get('t') || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 let invited = (qs.get('c') || '').replace(/\D/g, '').slice(0, 4);
-const TK = 'tm:' + TABLE, CUT = /img\/(chai|coffee|coldcoffee|burger|sandwich)\.webp$/;
+const TK = 'tm:' + TABLE;
 let M = store.get('tm:menu'), st = null, tok = null, info = null;
 let vegOnly = false, query = '', pend = 0, muts = 0, chain = Promise.resolve(), pos = null, pick = null, orderNote = '', reqId = null, after = null, sending = false, stars = 0;
 
@@ -14,7 +15,6 @@ const addonsOf = i => { if (!i || i.na) return []; const c = M.cats.find(x => x.
 const priceOf = (i, v, a = []) => { if (!i) return 0; let p = i.p; if (i.v) { const x = i.v.find(y => y.n === v); p = x ? x.p : 0; } const all = addonsOf(i); return p + a.reduce((t, n) => t + ((all.find(y => y.n === n) || {}).p || 0), 0); };
 const valid = c => { const i = item(c.item), all = addonsOf(i); return !!i && !i.off && (i.v ? i.v.some(y => y.n === c.v) : !c.v) && (c.a || []).every(n => all.some(y => y.n === n)); };
 const same = (a, b) => (a || []).join('|') === (b || []).join('|');
-const imgCls = u => CUT.test(u || '') ? 'cut' : '';
 const light = c => { const n = parseInt((c || '#fff').slice(1), 16); return (n >> 16) * .299 + (n >> 8 & 255) * .587 + (n & 255) * .114 > 135; };
 const me = () => st && st.guests.find(g => g.id === st.me);
 const guest = id => (st && st.guests.find(g => g.id === id)) || { n: 'Guest', h: 50 };
@@ -249,11 +249,9 @@ async function invite() {
 }
 // The whole menu at a glance: groups, their sections, and the items inside each one.
 function openBrowse() {
-  const cur = ($('#rail .on') || { dataset: {} }).dataset.id, groups = [], sp = M.items.filter(i => i.sp);
-  for (const c of M.cats) { const its = M.items.filter(i => i.c === c.id && (!vegOnly || isVeg(i))); if (!its.length) continue; const n = c.g || 'More'; let g = groups.find(x => x.n === n); if (!g) groups.push(g = { n, cs: [] }); g.cs.push({ c, its }); }
-  const row = (id, name, pic, its, col) => `<div class="br ${String(id) === cur ? 'on' : ''}"><button class="bj" data-a="jump" data-id="${id}">${pic ? `<img class="${imgCls(pic)}" loading="lazy" decoding="async" width="46" height="46" src="${img(pic)}" alt="">` : `<i style="background:${esc(col)}"></i>`}<span><b>${esc(name)}</b><small>${its.length} item${its.length > 1 ? 's' : ''}</small></span></button><button class="bf" data-a="fold" data-id="${id}" data-n="${esc(name)}" aria-expanded="false" aria-label="Show items in ${esc(name)}">${ic('down')}</button></div><ul id="f-${id}" hidden>${its.map(i => `<li><button data-a="toitem" data-id="${i.id}" ${i.off ? 'class="off"' : ''}>${dot(i.t)}${i.v ? dot('veg') + dot('nonveg') : ''}<span>${esc(i.n)}</span><b>${i.off ? 'Sold out' : pr(i)}</b></button></li>`).join('')}</ul>`;
-  sheet(`<div class="bh"><h2 class="sheet-h">Full menu</h2></div><p class="muted">Tap a section to go there, or the arrow to see what's in it.${vegOnly ? ' Showing veg only.' : ''}</p>${sp.length ? row('sp', 'Specials', '', sp, 'var(--ink)') : ''}${groups.map(g => `<h3 class="bg">${esc(g.n)}</h3>${g.cs.map(x => row(x.c.id, x.c.name, x.c.img, x.its, x.c.color)).join('')}`).join('')}`, { cls: 'browse' });
-  const on = $('.br.on'); if (on) { const p = $('#sheet .panel'); p.scrollTop = Math.max(0, on.offsetTop - p.clientHeight / 2); }
+  const cur = ($('#rail .on') || { dataset: {} }).dataset.id, sp = M.items.filter(i => i.sp), sec = (o, its) => ({ ...o, on: String(o.id) === cur, count: `${its.length} item${its.length > 1 ? 's' : ''}`, items: its.map(i => `<li><button data-a="toitem" data-id="${i.id}" ${i.off ? 'class="off"' : ''}>${dot(i.t)}${i.v ? dot('veg') + dot('nonveg') : ''}<span>${esc(i.n)}</span><b>${i.off ? 'Sold out' : pr(i)}</b></button></li>`).join('') });
+  const secs = M.cats.map(c => [c, M.items.filter(i => i.c === c.id && (!vegOnly || isVeg(i)))]).filter(x => x[1].length).map(([c, its]) => sec({ id: c.id, name: c.name, group: c.g, pic: c.img, color: c.color }, its));
+  browse((sp.length ? [sec({ id: 'sp', name: 'Specials', color: 'var(--ink)', top: true }, sp)] : []).concat(secs), `Tap a section to go there, or the arrow to see what's in it.${vegOnly ? ' Showing veg only.' : ''}`);
 }
 function thanks() {
   if (sheetCls() === 'thanks') return; const c = M.cafe, some = st.orders.some(o => o.status !== 'cancelled'), ig = (c.instagram || '').replace(/^@/, ''); $('#cartbar').hidden = true; $('#dock').hidden = true;
@@ -269,7 +267,7 @@ actions({
   reload: loadMenu, start: welcome, join: (d, b) => join(b), verify: (d, b) => verify(b),
   open: d => openItem(+d.id), veg: (d, b) => { vegOnly = !vegOnly; b.setAttribute('aria-pressed', vegOnly); drawItems(); toMenuTop(); },
   jump: d => { closeSheet(); goTo('c-' + d.id); }, toitem: d => { closeSheet(); goTo('i-' + d.id, true); }, browse: openBrowse,
-  fold: (d, b) => { const u = $('#f-' + d.id), open = u.hidden; u.hidden = !open; b.setAttribute('aria-expanded', open); b.setAttribute('aria-label', `${open ? 'Hide' : 'Show'} items in ${d.n}`); },
+  fold,
   add: d => { const i = item(+d.id); if (!i) return; if (i.v || addonsOf(i).length) return openItem(i.id); need(() => add(i.id)); },
   less: d => { const ls = st.cart.filter(c => c.item === +d.id && c.g === st.me); if (ls.length > 1) return openCart(); if (ls[0]) setQty(ls[0], ls[0].q - 1); },
   lq: d => { const l = st.cart.find(c => String(c.id) === d.id); if (l) setQty(l, Math.min(20, l.q + +d.d)); },
