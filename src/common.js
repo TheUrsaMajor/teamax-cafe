@@ -89,6 +89,8 @@ export function sheet(html, { cls = '', close = null, lock = false } = {}) {
   if (lock) sheetEl.dataset.lock = 1; else delete sheetEl.dataset.lock;
   onClose = close; if (!was) { sheetEl.offsetWidth; sheetEl.classList.add('on'); document.body.classList.add('noscroll'); setTimeout(() => p.focus({ preventScroll: true }), 30); }
 }
+// Phone keyboards cover the bottom of the page without telling the layout, so sheets are lifted by hand.
+if (window.visualViewport) { const vv = window.visualViewport, fit = () => { const k = vv.scale > 1.05 ? 0 : Math.max(0, innerHeight - vv.height - vv.offsetTop); document.documentElement.style.setProperty('--kb', (k > 80 ? k : 0) + 'px'); const f = document.activeElement; if (k > 80 && isOpen() && f && sheetEl.contains(f) && /INPUT|TEXTAREA|SELECT/.test(f.tagName)) setTimeout(() => f.scrollIntoView({ block: 'nearest' }), 60); }; vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); }
 export const isOpen = () => !!sheetEl && sheetEl.classList.contains('on');
 export const sheetCls = () => isOpen() ? $('.panel', sheetEl).dataset.cls : '';
 export function closeSheet() { if (!isOpen()) return; sheetEl.classList.remove('on'); document.body.classList.remove('noscroll'); const f = onClose; onClose = null; f && f(); }

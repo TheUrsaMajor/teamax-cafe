@@ -17,7 +17,7 @@ async def main():
     # admin first-time setup
     ad=await phone(w=1200,h=850);await ad.goto(U+'/admin');await ad.fill('[name=c]','WRONG');await ad.fill('[name=n]','Owner');await ad.fill('[name=p]','test-pass-1');await ad.click('form button');await vis(ad,"setup code isn't right");ok(True,'wrong setup code refused')
     await ad.fill('[name=c]','LOCAL-TEST');await ad.click('form button');await vis(ad,'Order value');ok(True,'admin created')
-    await ad.click('[data-t=team]');await ad.click('[data-a=person]');await ad.fill('#pf [name=n]','Ravi');await ad.fill('#pf [name=p]','246810');await ad.click('#pf .btn');await vis(ad,'Waiter: orders');ok(True,'waiter login added')
+    await ad.click('[data-t=team]');await ad.click('[data-a=person]');await ad.fill('#pf [name=n]','Ravi');await ad.fill('#pf [name=p]','246810');await ad.click('#save');await vis(ad,'Waiter: orders');ok(True,'waiter login added')
     await ad.wait_for_timeout(500);await ad.click('[data-t=tables]');await ad.wait_for_timeout(700);await ad.screenshot(path='/home/claude/teamax/build/a_tables.png')
     # waiter
     w=await phone(w=1100,h=760);await w.goto(U+'/staff');await w.fill('[name=n]','ravi');await w.fill('[name=p]','000000');await w.click('form button');await vis(w,"don't match");await w.fill('[name=p]','246810');await w.click('form button');await vis(w,'No open orders');ok(True,'waiter sign in, wrong PIN refused')
