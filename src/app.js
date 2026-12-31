@@ -199,6 +199,7 @@ document.addEventListener('submit', e => {
   e.preventDefault(); const f = e.target, b = $('button', f);
   if (f.id === 'cf') { code = f.c.value; join(b, passKeep ? { p_pass: passKeep } : {}); }
   if (f.id === 'pf') tok ? verify(b, f.p.value) : join(b, { p_pass: f.p.value });
+  if (f.id === 'df') return saveDetails(f);
   if (f.id === 'nf') { const n = f.n.value.trim(); if (!n) return; store.set('tm:name', n); rpc('set_name', { p_token: tok, p_name: n }, 1).then(r => { if (r.error) return fail(r); refresh(); toast('Name saved'); }); closeSheet(); }
 });
 const need = f => { if (st && !st.closed) return f(); if (!TABLE || !info || info.error) return toast('Scan our QR code to order.'); after = f; welcome(); };
@@ -223,15 +224,36 @@ function drawCart() {
   const by = st.guests.filter(g => st.cart.some(c => c.g === g.id)), multi = !st.pickup && st.guests.filter(g => !g.s).length > 1;
   const can = st.open && !on(M.cafe.paused) || me().s;
   sheet(`<h2 class="sheet-h">${st.pickup ? 'Your cart' : 'Table cart'}</h2>${by.map(g => `${multi ? `<p class="who">${av(g, 's')} ${esc(g.n)}${g.id === st.me ? ' (you)' : ''}</p>` : ''}${st.cart.filter(c => c.g === g.id).map(c => { const i = item(c.item), gone = !valid(c); return `<div class="line ${gone ? 'gone' : ''}"><div class="grow"><p class="nm">${i ? esc(i.n) : 'Item removed from the menu'}</p><small>${[esc(c.v), extras(c), esc(c.note)].filter(Boolean).join(', ')}${gone ? ' No longer available. Remove to continue.' : ''}</small></div><span class="step"><button data-a="lq" data-id="${c.id}" data-d="-1" aria-label="One less">${ic('minus')}</button><b>${c.q}</b><button data-a="lq" data-id="${c.id}" data-d="1" aria-label="One more">${ic('plus')}</button></span><span class="amt">${inr(c.q * priceOf(i, c.v, c.a))}</span></div>`; }).join('')}`).join('')}
-  <div class="stack" style="margin-top:16px"><label>Instructions for the whole order<textarea id="onote" rows="2" maxlength="300" placeholder="For example: serve the chai first">${esc(orderNote)}</textarea></label><div class="sum tot"><span>Total</span><span>${inr(cartTotal())}</span></div>${+M.cafe.tax_pct > 0 ? `<p class="muted">${esc(M.cafe.tax_label || 'Tax')} is added on the final bill.</p>` : ''}</div>
+  <div class="stack" style="margin-top:16px"><label>Instructions for the whole order<textarea id="onote" rows="2" maxlength="300" placeholder="For example: serve the chai first">${esc(orderNote)}</textarea></label><div class="sum tot"><span>Total</span><span>${inr(cartTotal())}</span></div>${+M.cafe.tax_pct > 0 ? `<p class="muted">${esc(M.cafe.tax_label || 'Tax')} is added on the final bill.</p>` : ''}${st.cust && askOn() ? `<p class="billto">Bill for <b>${esc(st.cust.n)}</b>${st.cust.p ? ', mobile number added' : ''} <button class="link" data-a="details">Change</button></p>` : ''}</div>
   <div class="foot-btn"><button class="btn wide go" data-a="place" ${can && !sending ? '' : 'disabled'}>${sending ? 'Sending' : !st.open && !me().s ? "We're closed right now" : on(M.cafe.paused) && !me().s ? 'Kitchen has paused orders' : 'Place order'}</button></div>`, { cls: 'cart' });
   if (foc) { const m = $('#onote'); m.focus(); m.setSelectionRange(sel, sel); }
 }
+// Asked once per visit, right before the first order. The name is needed, the number is up to the guest.
+const askOn = () => ['phone', 'name'].includes(M.cafe.ask_details);
+function details(edit) {
+  const n = $('#onote'); if (n) orderNote = n.value;
+  const c = st.cust, mine = me().n, nm = c ? c.n : store.get('tm:name') || (/^Guest \d+$/.test(mine) ? '' : mine), num = M.cafe.ask_details === 'phone', had = !!(c && c.p), ph = had ? '' : store.get('tm:phone') || '';
+  sheet(`<h2 class="sheet-h">${edit ? 'Name for the bill' : 'Who is this order for?'}</h2><form id="df" class="stack" novalidate data-edit="${edit ? 1 : ''}" data-had="${had ? 1 : ''}"><label>Your name<input name="n" maxlength="40" value="${esc(nm)}" autocomplete="name" autocapitalize="words" enterkeyhint="${num ? 'next' : 'go'}"></label>
+  ${num ? `<label>Mobile number (optional)<span class="ph91"><span>+91</span><input name="p" type="tel" inputmode="numeric" maxlength="16" value="${esc(ph)}" autocomplete="tel-national" placeholder="${had ? 'Already added' : '10 digits'}" enterkeyhint="go"></span></label>` : ''}
+  <p class="why">We collect these details to prepare a proper bill for your order.${num ? ' Your number is visible only to our staff and is deleted from this app after 30 days.' : ''}</p>
+  <p class="err" id="de" role="alert"></p><button class="btn wide go">${edit ? 'Save' : 'Place order'}</button><button type="button" class="link" data-a="cart">Back to cart</button></form>`, { cls: 'who1' });
+  const i = $('#df [name=n]'); if (!i.value) i.focus();
+}
+async function saveDetails(f) {
+  if (sending) return; const b = $('button', f), n = f.n.value.trim().replace(/\s+/g, ' '), raw = f.p ? f.p.value.trim() : '', d = raw.replace(/\D/g, '').replace(/^(0|91|0091)(?=[6-9]\d{9}$)/, ''), bad = (t, i) => { $('#de').textContent = t; i.focus(); };
+  if (!n) return bad('Please enter your name.', f.n); if (raw && !/^[6-9]\d{9}$/.test(d)) return bad("That number doesn't look right. Enter 10 digits, or leave it empty.", f.p);
+  $('#de').textContent = ''; const was = b.textContent; b.disabled = true; b.textContent = 'One moment'; sending = true; muts++;
+  const r = await rpc('set_details', { p_token: tok, p_name: n, p_phone: f.p && (d || !f.dataset.had) ? d : null }, 3); sending = false; muts++;
+  if (r.error) { b.disabled = false; b.textContent = was; if (r.error === 'net') return $('#de').textContent = MSG.net; return fail(r); }
+  store.set('tm:name', n.slice(0, 20)); if (f.p && !(f.dataset.had && !d)) store.set('tm:phone', d || null);
+  apply(r); if (sheetCls() !== 'who1') return; openCart(); f.dataset.edit ? toast('Saved') : place();
+}
 async function place() {
-  if (sending) return; sending = true; const n = $('#onote'); if (n) orderNote = n.value; drawCart(); await chain;
+  if (sending) return; if (askOn() && !st.cust && !me().s && st.cart.length) return details();
+  sending = true; const n = $('#onote'); if (n) orderNote = n.value; drawCart(); await chain;
   reqId = reqId || Date.now().toString(36) + Math.random().toString(36).slice(2, 10); // same id on every retry, so an order can never be sent twice
   const r = await rpc('place_order', { p_token: tok, p_req: reqId, p_note: orderNote }, 3); sending = false;
-  if (r.error) { if (r.error !== 'net') reqId = null; if (sheetCls() === 'cart') drawCart(); if (r.error === 'geo_again') after = 'cart'; return fail(r); }
+  if (r.error) { if (r.error !== 'net') reqId = null; if (sheetCls() === 'cart') drawCart(); if (r.error === 'geo_again') after = 'cart'; if (r.error === 'details') { await loadMenu(); return details(); } return fail(r); }
   reqId = null; orderNote = ''; const t = $('#onote'); if (t) t.value = ''; muts++; apply(r); openOrders(); toast('Order sent to the kitchen');
 }
 const cup = s => { const y = { new: 480, accepted: 420, ready: 365, served: 330 }[s]; return `<span class="fill"><svg viewBox="140 20 600 545" aria-hidden="true"><defs><clipPath id="bowl"><path d="M178 335C195 470 262 540 362 542C470 540 540 450 562 335Z"/></clipPath></defs><g clip-path="url(#bowl)"><rect class="tea" x="150" y="${y}" width="430" height="240" fill="#C9783A"/></g>${window.TM_MARK.replace(/^<svg[^>]*>|<\/svg>$/g, '')}</svg></span>`; };
@@ -305,7 +327,7 @@ actions({
   pq: d => { pick.q = Math.max(1, Math.min(20, pick.q + +d.d)); drawPick(); },
   chip: (d, b) => { b.classList.toggle('on'); const t = $('#inote'), a = t.value.split(',').map(x => x.trim()).filter(Boolean), k = a.indexOf(d.t); k < 0 ? a.push(d.t) : a.splice(k, 1); t.value = a.join(', '); },
   pickadd: () => { const p = { ...pick, note: $('#inote').value.trim() }; closeSheet(); need(() => { delete want[p.id]; add(p.id, p.v, p.q, p.note, p.a); toast(`${item(p.id).n} added`); }); },
-  cart: openCart, orders: openOrders, call: openCall, place,
+  cart: openCart, orders: openOrders, call: openCall, place, details: () => details(true),
   cancel: async (d, b) => { if (!b._s) { b._s = 1; b.textContent = 'Tap again to cancel'; return; } b.disabled = true; muts++; const r = await rpc('cancel_order', { p_token: tok, p_order: +d.id }, 1); if (r.error) { fail(r); return refresh(); } muts++; apply(r); toast('Order cancelled'); },
   again: d => { const o = st.orders.find(x => x.id === +d.id); let n = 0; o.items.forEach(i => { const m = item(i.item); if (m && !m.off && i.s !== 'cancelled') { add(i.item, i.v, i.q, i.note, i.a || []); n++; } }); n ? openCart() : toast('Those items are not available right now.', true); },
   payqr: () => { payOpen = !payOpen; drawOrders(); },
