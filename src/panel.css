@@ -55,3 +55,4 @@ body{background:#F3F2EC}
 @media(max-width:599px){.admin .bar h1{font-size:20px;margin:0}.admin .bar{gap:4px;padding-left:12px;padding-right:6px}.date{gap:6px}.date .pill{padding:0 12px}.dr{display:flex;flex:1 1 100%;min-width:0}.date .dr input{flex:1 1 0;width:0;min-width:0;padding-left:8px;padding-right:6px}}
 @media(min-width:640px) and (max-width:860px){#sheet .panel.big{width:600px;margin-left:-300px}}.admin .two{align-items:stretch}
 .pf .sheet-h,.tf .sheet-h,.big .sheet-h{position:sticky;top:-24px;z-index:2;background:#fff;margin:-12px -20px 8px;padding:14px 68px 8px 20px}.pf .x,.tf .x,.big .x{top:-14px;z-index:3}
+.ar{font-size:22px;margin:22px 0 10px}.wrap>.ar:first-child{margin-top:4px}.tb.pk{border:2px dashed var(--ink)}.tb .nw{font:600 15px Outfit,sans-serif;color:var(--teald)}

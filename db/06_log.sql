@@ -15,7 +15,7 @@ create function app.opts(v text,a text[]) returns text language sql immutable se
 -- p_wide also merges when other lines came between (used for refused attempts, so nobody can flood the log).
 create function app.log(p_area text,p_what text,p_session uuid default null,p_flag boolean default false,p_n int default 1,p_table text default null,p_kind text default null,p_who text default null,p_wide boolean default false) returns void language plpgsql security definer set search_path='' as $$
 declare k text:=coalesce(p_kind,nullif(current_setting('app.kind',true),''),'system'); w text:=coalesce(p_who,nullif(current_setting('app.who',true),''),'System'); tb text:=p_table; r public.activity; i bigint; d int; c int; msg text:=left(p_what,500); begin
- if tb is null and p_session is not null then select t.label into tb from public.sessions s join public.tables t on t.id=s.table_id where s.id=p_session; end if;
+ if tb is null and p_session is not null then tb:=app.place(p_session); end if;
  if p_wide or p_area='cart' then
   select * into r from public.activity a where a.at>now()-interval '10 minutes' and a.kind=k and a.who=w and a.session_id is not distinct from p_session and (not p_wide or (a.what=msg and a.table_label is not distinct from tb)) order by a.at desc,a.id desc limit 1;
   if r.id is not null and r.what=msg and r.table_label is not distinct from tb then update public.activity set n=n+p_n,at=clock_timestamp() where id=r.id; return; end if; end if;
@@ -61,7 +61,12 @@ declare t public.tables; s public.sessions; e jsonb; n int; begin
   if e->>'error'='bad_pass' then update public.tables set bad_tries=case when bad_tries>=7 then 0 else bad_tries+1 end,bad_until=case when bad_tries>=7 then now()+interval '10 minutes' end where id=t.id; end if;
   if e->>'error' in('bad_pass','too_far') then perform app.log('table',case when e->>'error'='too_far' then 'tried to join but was too far from the cafe' else 'typed a wrong cafe code' end,p_table=>t.label,p_kind=>'customer',p_who=>'Someone',p_wide=>true); end if;
   return e; end if;
- select * into s from public.sessions where table_id=t.id and status='open';
+ if t.kind='pickup' then
+  update public.sessions s1 set status='closed',closed_at=now(),closed_by='auto' where table_id=t.id and solo and status='open' and last_at<now()-interval '40 minutes' and not exists(select 1 from public.orders where session_id=s1.id and status<>'cancelled');
+  if (select count(*) from public.sessions where table_id=t.id and solo and status='open')>=80 then return '{"error":"full"}'; end if;
+  insert into public.sessions(table_id,join_code,solo) values(t.id,'0000',true) returning * into s; update public.tables set bad_tries=0 where id=t.id and bad_tries>0;
+  return jsonb_build_object('token',app.add_guest(s.id,p_name,false),'code',s.join_code); end if;
+ select * into s from public.sessions where table_id=t.id and status='open' and not solo;
  if s.id is not null and s.last_at<now()-interval '40 minutes' and not exists(select 1 from public.orders where session_id=s.id and status<>'cancelled') then
   update public.sessions set status='closed',closed_at=now(),closed_by='auto',total=0 where id=s.id; s:=null; end if;
  if s.id is null then
@@ -112,6 +117,7 @@ declare g public.guests; bad jsonb; oid bigint; num int; tb public.tables; d dat
  if bad is not null then perform app.log('order','tried to order, but this was off the menu: '||(select string_agg(x,', ') from jsonb_array_elements_text(bad) x),g.session_id,p_wide=>true); return jsonb_build_object('error','sold_out','items',bad); end if;
  select t.* into tb from public.tables t join public.sessions s on s.table_id=t.id where s.id=g.session_id;
  insert into public.day_counter values(d,1) on conflict(day) do update set n=day_counter.n+1 returning n into num;
+ update public.sessions set label=tb.label||' '||num where id=g.session_id and solo and label is null; if found then update public.requests set table_label=tb.label||' '||num where session_id=g.session_id; end if; tb.label:=app.place(g.session_id);
  insert into public.orders(session_id,table_id,table_label,day,number,note,req_id,placed_by) values(g.session_id,tb.id,tb.label,d,num,left(trim(p_note),300),p_req,g.name) returning id into oid;
  insert into public.order_items(order_id,item_id,guest_id,guest_name,name,variant,note,price,qty,addons) select oid,i.id,c.guest_id,gu.name,i.name,c.variant,c.note,app.unit(i,c.variant,c.addons),c.qty,c.addons from public.cart_items c join public.items i on i.id=c.item_id join public.guests gu on gu.id=c.guest_id where c.session_id=g.session_id order by c.id;
  delete from public.cart_items where session_id=g.session_id; perform app.recalc(oid);
@@ -120,8 +126,8 @@ declare g public.guests; bad jsonb; oid bigint; num int; tb public.tables; d dat
 
 -- ---------- what changed, in words ----------
 create function app.log_guest() returns trigger language plpgsql security definer set search_path='' as $$ begin
- if tg_op='INSERT' then if new.is_staff then perform app.log('table','opened the table to take an order',new.session_id);
-  else perform app.log('table',case when (select count(*) from public.guests where session_id=new.session_id)=1 then 'started the table' else 'joined the table' end,new.session_id,p_kind=>'customer',p_who=>new.name); end if;
+ if tg_op='INSERT' then if new.is_staff then perform app.log('table',case when (select solo from public.sessions where id=new.session_id) then 'started a pickup order for a guest' else 'opened the table to take an order' end,new.session_id);
+  else perform app.log('table',case when (select solo from public.sessions where id=new.session_id) then 'started a pickup order' when (select count(*) from public.guests where session_id=new.session_id)=1 then 'started the table' else 'joined the table' end,new.session_id,p_kind=>'customer',p_who=>new.name); end if;
  elsif new.name<>old.name then perform app.log('table','changed their name from '||old.name,new.session_id,p_kind=>'customer',p_who=>new.name); end if; return null; end $$;
 create trigger log after insert or update of name on public.guests for each row execute function app.log_guest();
 
@@ -130,7 +136,7 @@ create function app.log_visit() returns trigger language plpgsql security define
  if new.status='closed' and old.total is null and new.total is not null then
   if new.closed_by='auto' then perform app.log('table','closed the table after 40 quiet minutes with no order',new.id,p_kind=>'system',p_who=>'System');
   elsif new.pay_method='empty' then perform app.log('table','cleared the table, nothing to pay',new.id);
-  else perform app.log('table',case when new.pay_method='unpaid' then 'closed the table unpaid, '||app.rs(new.total)||' due' else 'closed the table, '||app.rs(new.total)||' paid by '||case new.pay_method when 'upi' then 'UPI' else new.pay_method end end||case when new.discount>0 then ', after '||app.rs(new.discount)||' discount' else '' end,new.id,p_flag=>new.pay_method='unpaid' or new.discount>0); end if; end if; return null; end $$;
+  else perform app.log('table',case when new.pay_method='unpaid' then case when new.solo then 'handed over the order unpaid, ' else 'closed the table unpaid, ' end||app.rs(new.total)||' due' else case when new.solo then 'handed over the order, ' else 'closed the table, ' end||app.rs(new.total)||' paid by '||case new.pay_method when 'upi' then 'UPI' else new.pay_method end end||case when new.discount>0 then ', after '||app.rs(new.discount)||' discount' else '' end,new.id,p_flag=>new.pay_method='unpaid' or new.discount>0); end if; end if; return null; end $$;
 create trigger log after update on public.sessions for each row when (new.total is distinct from old.total or new.table_id<>old.table_id) execute function app.log_visit();
 
 create function app.log_order() returns trigger language plpgsql security definer set search_path='' as $$
@@ -194,11 +200,10 @@ declare d text; begin
 create trigger log after insert or update or delete on public.categories for each row execute function app.log_cat();
 
 create function app.log_table() returns trigger language plpgsql security definer set search_path='' as $$
-declare d text; begin if tg_op='INSERT' then perform app.log('settings','added '||new.label); return null; end if;
+declare d text; begin if tg_op='INSERT' or (new.active and not old.active) then perform app.log('settings','added '||new.label); return null; end if;
  if old.active and not new.active then perform app.log('settings','removed '||new.label,p_flag=>true); return null; end if;
- if new.code<>old.code then perform app.log('settings','made a new QR code for '||new.label||'. The old one stopped working',p_flag=>true); end if;
  d:=app.diff(to_jsonb(old),to_jsonb(new),'{"label":["name","show"],"area":["area","show"]}'); if d is not null then perform app.log('settings','edited '||new.label||': '||d); end if; return null; end $$;
-create trigger log after insert or update of label,area,code,active on public.tables for each row execute function app.log_table();
+create trigger log after insert or update of label,area,active on public.tables for each row execute function app.log_table();
 
 create function app.log_settings() returns trigger language plpgsql security definer set search_path='' as $$
 declare d text; begin

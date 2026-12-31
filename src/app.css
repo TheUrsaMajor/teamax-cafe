@@ -50,3 +50,6 @@ body{padding-bottom:calc(210px + var(--safe))}
 .total{background:var(--sun2);border-radius:16px;padding:12px 16px}.rev .ic{fill:currentColor}.hero{clear:both}
 @media(max-width:345px){#pals .t{display:none}}
 #toast{top:calc(68px + env(safe-area-inset-top,0px))}.noscroll #toast{top:calc(10px + env(safe-area-inset-top,0px))}
+
+.pno{background:var(--sun);border-radius:18px;text-align:center;padding:14px 16px;margin:4px 0 14px;font-weight:600}.pno b{display:block;font:400 76px/1 var(--disp);margin:4px 0}.pno.rdy{background:var(--teal)}
+.pno{clear:both}

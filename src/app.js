@@ -79,22 +79,24 @@ const steppers = () => $$('[data-step]').forEach(e => { const i = item(+e.datase
 document.addEventListener('error', e => { if (e.target.tagName === 'IMG') e.target.remove(); }, true);
 
 // ---------- top, note, dock, cart bar ----------
+const pickNo = () => st && st.pickup && (/(\d+)$/.exec(st.orders.length ? st.label : '') || [])[1];
 function drawTop() {
   const w = $('#where'), c = M && M.cafe, pals = st ? st.guests.filter(g => !g.s) : []; let h;
-  if (st) h = `<h1>${esc(st.label)}</h1><div class="people">${pals.slice(0, 6).map(g => av(g)).join('')}<span class="pc">${pals.length > 1 ? `${pals.length} people ordering` : pals.length ? 'Just you so far' : 'No guests yet'}</span></div>`;
+  if (st && st.pickup) h = `<h1>${esc(st.label)}</h1><p>${pickNo() ? "Show this number at the counter when it's ready" : "Order here, then collect it when it's ready"}</p>`;
+  else if (st) h = `<h1>${esc(st.label)}</h1><div class="people">${pals.slice(0, 6).map(g => av(g)).join('')}<span class="pc">${pals.length > 1 ? `${pals.length} people ordering` : pals.length ? 'Just you so far' : 'No guests yet'}</span></div>`;
   else if (info && info.label) h = `<h1>${esc(info.label)}</h1><div class="people"><button class="invite" style="margin:0" data-a="start">Start ordering</button></div>`;
-  else h = `<h1>Chai, snacks and more</h1><p>Scan the code on your table to order</p>`;
+  else h = `<h1>Chai, snacks and more</h1><p>Scan our QR code to order</p>`;
   if (w._h !== h) { w._h = h; w.innerHTML = h; }
   const n = $('#note'); let t = '';
   if (M) { const open = st ? st.open : M.open; t = !open ? `We're closed right now. Orders open ${T12(c.open)} to ${T12(c.close)}.` : on(c.paused) ? 'The kitchen has paused new orders for a few minutes.' : c.announcement || ''; }
   n.hidden = !t; n.textContent = t;
-  const live = st && !st.closed, d = $('#dock'), b = $('#cartbar'), pb = $('#pals'), bb = $('#browse'); d.hidden = !live; pb.hidden = !live;
+  const live = st && !st.closed, d = $('#dock'), b = $('#cartbar'), pb = $('#pals'), bb = $('#browse'); d.hidden = !live; pb.hidden = !live || st.pickup;
   if (!bb._d) { bb._d = 1; bb.innerHTML = `${ic('book')}<span>Browse menu</span>`; } bb.hidden = !M;
   const place = () => { document.body.classList.toggle('has-dock', !!live); document.body.classList.toggle('has-cart', !b.hidden); };
   if (!live) { b.hidden = true; return place(); }
   const ph = `${ic('addp')}<span class="t">Add friends</span>${pals.length > 1 ? `<span class="c">${pals.length}</span>` : ''}`; if (pb._h !== ph) { pb._h = ph; pb.innerHTML = ph; pb.setAttribute('aria-label', `Add friends to ${st.label}`); }
   const q = st.cart.reduce((a, x) => a + x.q, 0), act = st.orders.filter(o => ['new', 'accepted', 'ready'].includes(o.status)).length;
-  const dh = [['cart', 'cart', 'Table cart', q], ['orders', 'bill', 'Orders & bill', act, 't'], ['call', 'bell', 'Call', st.reqs.length, 't']].map(x => `<button data-a="${x[0]}">${ic(x[1])}${x[2]}${x[3] ? `<span class="n ${x[4] || ''}">${x[3]}</span>` : ''}</button>`).join('');
+  const dh = [['cart', 'cart', st.pickup ? 'Cart' : 'Table cart', q], ['orders', 'bill', 'Orders & bill', act, 't'], ['call', 'bell', 'Call', st.reqs.length, 't']].map(x => `<button data-a="${x[0]}">${ic(x[1])}${x[2]}${x[3] ? `<span class="n ${x[4] || ''}">${x[3]}</span>` : ''}</button>`).join('');
   if (d._h !== dh) { d._h = dh; d.innerHTML = dh; }
   b.hidden = !q; if (q) { const bh = `<button class="row" style="width:100%;text-align:left" data-a="cart"><span class="grow"><b>${q} item${q > 1 ? 's' : ''}, ${inr(cartTotal())}</b><small>${new Set(st.cart.map(x => x.g)).size > 1 ? 'Shared by your table' : 'Not sent to the kitchen yet'}</small></span><span class="go">View cart</span></button>`; if (b._h !== bh) { b._h = bh; b.innerHTML = bh; b.classList.remove('pop'); b.offsetWidth; b.classList.add('pop'); } }
   place();
@@ -109,13 +111,17 @@ async function refresh() {
   if (pend || k !== muts) return; if (r.error === 'no_guest') return leave(); if (!r.error) apply(r);
 }
 function leave(quiet) { tok = null; st = null; last = null; stars = 0; store.set(TK, null); if (isOpen()) closeSheet(); net.set(['menu']); drawTop(); steppers(); boot(quiet === 'quiet'); }
+const SAYP = { ready: 'Your order is ready. Please collect it', served: 'Collected. Enjoy!' };
+// Pickup guests may have looked away, so ready also rings. Browsers allow it because they have tapped the page.
+let ac; document.addEventListener('pointerdown', () => { try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); if (ac.state !== 'running') ac.resume(); } catch (e) {} });
+const ring = () => { try { [[784, 0], [988, .18], [1175, .36], [784, .9], [988, 1.08], [1175, 1.26]].forEach(([f, d]) => { const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime + d; o.frequency.value = f; g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.6, t + .02); g.gain.exponentialRampToValueAtTime(.0001, t + .3); o.connect(g); g.connect(ac.destination); o.start(t); o.stop(t + .32); }); } catch (e) {} };
 const SAY = { accepted: 'Your order is being made', ready: 'Your order is ready and on its way', served: 'Served. Enjoy!', cancelled: 'An order was cancelled' };
 function apply(n) {
   const o = st; st = n;
   if (o && o.sid === n.sid) {
     for (const c of n.cart) if (c.g !== n.me) { const p = o.cart.find(x => x.id === c.id); if (!p || p.q < c.q) { const i = item(c.item); i && toast(`${guest(c.g).n} added ${i.n}`); break; } }
-    for (const x of n.orders) { const p = o.orders.find(y => y.id === x.id); if (!p && x.by !== me().n) toast(`${x.by} sent the order to the kitchen`); if (p && p.status !== x.status && SAY[x.status] && !(x.status === 'cancelled' && x.staff === me().n)) { toast(SAY[x.status], x.status === 'cancelled'); navigator.vibrate && x.status !== 'cancelled' && navigator.vibrate([80, 60, 80]); } }
-    if (o.label !== n.label) toast(`You've been moved to ${n.label}`);
+    for (const x of n.orders) { const p = o.orders.find(y => y.id === x.id); if (!p && x.by !== me().n) toast(`${x.by} sent the order to the kitchen`); if (p && p.status !== x.status && SAY[x.status] && !(x.status === 'cancelled' && x.staff === me().n)) { toast(n.pickup && SAYP[x.status] || SAY[x.status], x.status === 'cancelled'); if (n.pickup && x.status === 'ready') { ring(); if (!n.closed && !['cart', 'item'].includes(sheetCls())) openOrders(); } navigator.vibrate && x.status !== 'cancelled' && navigator.vibrate([80, 60, 80]); } }
+    if (o.label !== n.label && !n.pickup) toast(`You've been moved to ${n.label}`);
   }
   if (M && n.v !== M.v) loadMenu();
   if (n.stale) return leave(true); // an old visit: start fresh instead of showing last week's bill
@@ -152,13 +158,15 @@ const locate = () => new Promise(ok => {
 });
 const mark0 = () => `<div class="hero">${window.TM_MARK}</div>`;
 function welcome() {
-  if (!info || !info.label) return; const busy = info.busy && !invited;
+  if (!info || !info.label) return;
+  if (info.pickup) return sheet(`${mark0()}<div class="stack" style="text-align:center"><h2 class="sheet-h">Order for pickup</h2><p>Order here and you'll get a number. We'll tell you on this page when it's ready to collect.</p><button class="btn wide go" data-a="join">Start ordering</button>${on(M && M.cafe.geo_on) ? `<p class="muted" style="font-size:14.5px">We'll check your location once to confirm you're at the cafe.</p>` : ''}<button class="link" data-a="close">Just look at the menu</button></div>`, { cls: 'join' });
+  const busy = info.busy && !invited;
   sheet(`${mark0()}<div class="stack" style="text-align:center"><h2 class="sheet-h">Welcome to ${esc(info.label)}</h2>${invited ? `<p>Your friends have started an order. Join in and add what you'd like.</p>` : busy ? '' : `<p>Order from your phone and we'll bring it over. Your friends can scan the same code and order with you.</p>`}
   ${busy ? codeForm() : `<button class="btn wide go" data-a="join">${invited ? 'Join the table' : 'Start ordering'}</button>`}${on(M && M.cafe.geo_on) ? `<p class="muted" style="font-size:14.5px">We'll check your location once to confirm you're at the cafe.</p>` : ''}<button class="link" data-a="close">Just look at the menu</button></div>`, { cls: 'join' });
 }
 const codeForm = err => `<p>Someone at this table is already ordering. Enter the table code from their phone to join them.</p><form id="cf" class="stack"><input class="code4" name="c" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required aria-label="Table code"><p class="err">${err || ''}</p><button class="btn wide go">Join the table</button></form><p class="muted" style="font-size:14.5px">Not your group? Ask our staff to clear the table for you.</p>`;
 function askPlace(why, metres) {
-  const T = { denied: ['Turn on location to order', `We only take table orders from inside the cafe. Allow location for this site in your browser, then try again.`], none: ["We couldn't find your location", 'Make sure location is switched on in your phone, then try again.'], too_far: ['You seem to be away from the cafe', `Your phone says you're about ${metres > 1500 ? (metres / 1000).toFixed(1) + ' km' : metres + ' m'} away. Ordering only works at our tables in Durgapur.`], again: ["Quick check that you're still here", "It's been a while, so we need to confirm you're at the cafe."] }[why] || ['Check your location', 'We only take table orders from inside the cafe.'];
+  const T = { denied: ['Turn on location to order', `We only take orders at the cafe. Allow location for this site in your browser, then try again.`], none: ["We couldn't find your location", 'Make sure location is switched on in your phone, then try again.'], too_far: ['You seem to be away from the cafe', `Your phone says you're about ${metres > 1500 ? (metres / 1000).toFixed(1) + ' km' : metres + ' m'} away. Ordering only works at our cafe in Durgapur.`], again: ["Quick check that you're still here", "It's been a while, so we need to confirm you're at the cafe."] }[why] || ['Check your location', 'We only take orders at the cafe.'];
   sheet(`<h2 class="sheet-h">${T[0]}</h2><div class="stack"><p>${T[1]}</p><button class="btn wide go" data-a="${tok ? 'verify' : 'join'}">${ic('pin')} Check my location</button><form id="pf" class="stack"><label>At the cafe and it still won't work? Ask our staff for today's cafe code.<input class="code4" name="p" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" autocomplete="off" required aria-label="Cafe code"></label><p class="err" id="pe"></p><button class="btn wide line">Use cafe code</button></form></div>`, { cls: 'place' });
 }
 const busyBtn = (b, t) => { if (b) { b.disabled = true; b.textContent = t; } };
@@ -168,13 +176,13 @@ async function join(b, extra = {}) {
   if (on(M && M.cafe.geo_on) && !pos && !extra.p_pass) { const p = await locate(); if (p.e) { sending = false; return askPlace(p.e); } pos = p; }
   const pass = extra.p_pass || null, r = await rpc('join_table', { p_table: TABLE, p_code: code || invited || null, p_name: store.get('tm:name'), p_lat: pos ? pos.lat : null, p_lng: pos ? pos.lng : null, p_acc: pos ? pos.acc : null, p_pass: pass });
   sending = false;
-  if (r.token) { tok = r.token; store.set(TK, tok); invited = ''; code = ''; passKeep = null; history.replaceState(null, '', '/?t=' + TABLE); await refresh(); closeSheet(); toast(st && st.guests.length > 1 ? "You're in. Add what you'd like." : `You're at ${st ? st.label : 'the table'}. Add what you'd like.`); const a = after; after = null; if (typeof a === 'function') a(); return; }
+  if (r.token) { tok = r.token; store.set(TK, tok); invited = ''; code = ''; passKeep = null; history.replaceState(null, '', '/?t=' + TABLE); await refresh(); closeSheet(); toast(st && st.pickup ? "Add what you'd like, then place your order." : st && st.guests.length > 1 ? "You're in. Add what you'd like." : `You're at ${st ? st.label : 'the table'}. Add what you'd like.`); const a = after; after = null; if (typeof a === 'function') a(); return; }
   if (r.error === 'code_needed' || r.error === 'bad_code' || (r.error === 'wait' && !pass)) { passKeep = pass; const was = code || invited; invited = ''; code = ''; return sheet(`${mark0()}<div class="stack" style="text-align:center"><h2 class="sheet-h">Join ${esc(info.label)}</h2>${codeForm(r.error === 'wait' ? 'Too many tries. Wait 10 minutes or ask our staff.' : r.error === 'bad_code' && was ? "That code isn't right. Check the phone that started the order." : '')}</div>`, { cls: 'code' }); }
   if (r.error === 'too_far') { pos = null; return askPlace('too_far', r.metres); }
   if (r.error === 'geo_needed') return askPlace('none');
   if (r.error === 'bad_pass' || r.error === 'wait') { if (sheetCls() !== 'place') askPlace('none'); $('#pe').textContent = r.error === 'wait' ? 'Too many tries. Wait 10 minutes or ask our staff.' : "That code isn't right. It changes every day."; $$('.place button').forEach(x => x.disabled = false); return; }
   if (r.error === 'bad_table') { closeSheet(); return toast('This table code is no longer in use. Please ask our staff.', true); }
-  closeSheet(); toast(r.error === 'full' ? 'This table is full.' : MSG[r.error] || 'Something went wrong. Please try again.', true);
+  closeSheet(); toast(r.error === 'full' ? (info && info.pickup ? 'Too many orders right now. Please ask our staff.' : 'This table is full.') : MSG[r.error] || 'Something went wrong. Please try again.', true);
 }
 let passKeep = null;
 async function verify(b, pass) {
@@ -189,7 +197,7 @@ document.addEventListener('submit', e => {
   if (f.id === 'pf') tok ? verify(b, f.p.value) : join(b, { p_pass: f.p.value });
   if (f.id === 'nf') { const n = f.n.value.trim(); if (!n) return; store.set('tm:name', n); rpc('set_name', { p_token: tok, p_name: n }, 1).then(r => { if (r.error) return fail(r); refresh(); toast('Name saved'); }); closeSheet(); }
 });
-const need = f => { if (st && !st.closed) return f(); if (!TABLE || !info || info.error) return toast('Scan the QR code on your table to order.'); after = f; welcome(); };
+const need = f => { if (st && !st.closed) return f(); if (!TABLE || !info || info.error) return toast('Scan our QR code to order.'); after = f; welcome(); };
 
 // ---------- sheets ----------
 const QUICK = { drink: ['Less sugar', 'No sugar', 'Less ice'], food: ['Less spicy', 'Extra spicy', 'No onion'] };
@@ -207,10 +215,10 @@ const drawPick = () => { const b = $('#pa'); if (b) { b.textContent = `Add for $
 const openCart = () => { sheet('', { cls: 'cart' }); drawCart(); };
 function drawCart() {
   const n = $('#onote'); if (n) orderNote = n.value; const foc = n && document.activeElement === n, sel = foc && n.selectionStart;
-  if (!st.cart.length) return sheet(`<h2 class="sheet-h">Table cart</h2><div class="stack"><p>Nothing here yet. Whatever anyone at ${esc(st.label)} adds shows up here, so you can send it as one order.</p><button class="btn wide" data-a="close">Browse the menu</button></div>`, { cls: 'cart' });
-  const by = st.guests.filter(g => st.cart.some(c => c.g === g.id)), multi = st.guests.filter(g => !g.s).length > 1;
+  if (!st.cart.length) return sheet(`<h2 class="sheet-h">${st.pickup ? 'Your cart' : 'Table cart'}</h2><div class="stack"><p>${st.pickup ? 'Nothing here yet. Add something from the menu.' : `Nothing here yet. Whatever anyone at ${esc(st.label)} adds shows up here, so you can send it as one order.`}</p><button class="btn wide" data-a="close">Browse the menu</button></div>`, { cls: 'cart' });
+  const by = st.guests.filter(g => st.cart.some(c => c.g === g.id)), multi = !st.pickup && st.guests.filter(g => !g.s).length > 1;
   const can = st.open && !on(M.cafe.paused) || me().s;
-  sheet(`<h2 class="sheet-h">Table cart</h2>${by.map(g => `${multi ? `<p class="who">${av(g, 's')} ${esc(g.n)}${g.id === st.me ? ' (you)' : ''}</p>` : ''}${st.cart.filter(c => c.g === g.id).map(c => { const i = item(c.item), gone = !valid(c); return `<div class="line ${gone ? 'gone' : ''}"><div class="grow"><p class="nm">${i ? esc(i.n) : 'Item removed from the menu'}</p><small>${[esc(c.v), extras(c), esc(c.note)].filter(Boolean).join(', ')}${gone ? ' No longer available. Remove to continue.' : ''}</small></div><span class="step"><button data-a="lq" data-id="${c.id}" data-d="-1" aria-label="One less">${ic('minus')}</button><b>${c.q}</b><button data-a="lq" data-id="${c.id}" data-d="1" aria-label="One more">${ic('plus')}</button></span><span class="amt">${inr(c.q * priceOf(i, c.v, c.a))}</span></div>`; }).join('')}`).join('')}
+  sheet(`<h2 class="sheet-h">${st.pickup ? 'Your cart' : 'Table cart'}</h2>${by.map(g => `${multi ? `<p class="who">${av(g, 's')} ${esc(g.n)}${g.id === st.me ? ' (you)' : ''}</p>` : ''}${st.cart.filter(c => c.g === g.id).map(c => { const i = item(c.item), gone = !valid(c); return `<div class="line ${gone ? 'gone' : ''}"><div class="grow"><p class="nm">${i ? esc(i.n) : 'Item removed from the menu'}</p><small>${[esc(c.v), extras(c), esc(c.note)].filter(Boolean).join(', ')}${gone ? ' No longer available. Remove to continue.' : ''}</small></div><span class="step"><button data-a="lq" data-id="${c.id}" data-d="-1" aria-label="One less">${ic('minus')}</button><b>${c.q}</b><button data-a="lq" data-id="${c.id}" data-d="1" aria-label="One more">${ic('plus')}</button></span><span class="amt">${inr(c.q * priceOf(i, c.v, c.a))}</span></div>`; }).join('')}`).join('')}
   <div class="stack" style="margin-top:16px"><label>Instructions for the whole order<textarea id="onote" rows="2" maxlength="300" placeholder="For example: serve the chai first">${esc(orderNote)}</textarea></label><div class="sum tot"><span>Total</span><span>${inr(cartTotal())}</span></div>${+M.cafe.tax_pct > 0 ? `<p class="muted">${esc(M.cafe.tax_label || 'Tax')} is added on the final bill.</p>` : ''}</div>
   <div class="foot-btn"><button class="btn wide go" data-a="place" ${can && !sending ? '' : 'disabled'}>${sending ? 'Sending' : !st.open && !me().s ? "We're closed right now" : on(M.cafe.paused) && !me().s ? 'Kitchen has paused orders' : 'Place order'}</button></div>`, { cls: 'cart' });
   if (foc) { const m = $('#onote'); m.focus(); m.setSelectionRange(sel, sel); }
@@ -224,6 +232,7 @@ async function place() {
 }
 const cup = s => { const y = { new: 480, accepted: 420, ready: 365, served: 330 }[s]; return `<span class="fill"><svg viewBox="140 20 600 545" aria-hidden="true"><defs><clipPath id="bowl"><path d="M178 335C195 470 262 540 362 542C470 540 540 450 562 335Z"/></clipPath></defs><g clip-path="url(#bowl)"><rect class="tea" x="150" y="${y}" width="430" height="240" fill="#C9783A"/></g>${window.TM_MARK.replace(/^<svg[^>]*>|<\/svg>$/g, '')}</svg></span>`; };
 const STAT = { new: ['Sent', 'Waiting for our staff to confirm'], accepted: ['Being made', 'The kitchen is on it'], ready: ['Ready', 'On its way to you'], served: ['Served', 'Enjoy!'], cancelled: ['Cancelled', ''] };
+const STATP = { ready: ['Ready to collect', 'Come to the counter and show your number'], served: ['Collected', 'Enjoy!'] }, stat = s => st.pickup && STATP[s] || STAT[s];
 const openOrders = () => { sheet('', { cls: 'orders' }); drawOrders(); };
 const reqOf = t => st.reqs.find(r => r.type === t);
 function drawOrders() {
@@ -231,14 +240,15 @@ function drawOrders() {
   const b = st.bill, by = {}; st.orders.forEach(o => o.status !== 'cancelled' && o.items.forEach(i => { if (i.s !== 'cancelled') by[i.who] = (by[i.who] || 0) + i.p * i.q; }));
   const ppl = Object.keys(by), act = st.orders.some(o => ['new', 'accepted', 'ready'].includes(o.status)), n = Math.max(1, st.guests.filter(g => !g.s).length), c = M.cafe;
   const upi = c.upi_id && b.total > 0 ? `upi://pay?pa=${encodeURIComponent(c.upi_id)}&pn=${encodeURIComponent(c.upi_name || c.name)}&am=${b.total}&cu=INR&tn=${encodeURIComponent(st.label)}` : '';
-  sheet(`<h2 class="sheet-h">Orders and bill</h2>${st.orders.map(o => `<div class="ord"><div class="hd">${o.status === 'cancelled' ? '' : cup(o.status)}<div class="grow"><h3>${STAT[o.status][0]}</h3><p>${esc(o.status === 'cancelled' ? o.reason || '' : STAT[o.status][1])}</p><p class="muted" style="font-size:14px">Order ${o.n}, ${clock(o.at)}</p></div></div><ul>${o.items.map(i => `<li><span>${i.q} ×</span><span class="grow">${i.s === 'cancelled' ? `<s>${esc(i.name)}</s> not available` : esc(i.name)}${i.v ? ` (${esc(i.v)})` : ''}${i.a && i.a.length ? `<br><small class="muted">${extras(i)}</small>` : ''}${i.note ? `<br><small class="muted">${esc(i.note)}</small>` : ''}</span><span>${i.s === 'cancelled' ? '' : inr(i.p * i.q)}</span></li>`).join('')}</ul>${o.note ? `<p class="muted" style="margin-top:8px">“${esc(o.note)}”</p>` : ''}<div class="row" style="margin-top:8px">${o.status === 'new' ? `<button class="link" data-a="cancel" data-id="${o.id}">Cancel order</button>` : `<button class="link" data-a="again" data-id="${o.id}">Order again</button>`}</div></div>`).join('')}
+  const rdy = st.orders.some(o => o.status === 'ready'), pn = pickNo();
+  sheet(`<h2 class="sheet-h">Orders and bill</h2>${pn ? `<div class="pno ${rdy ? 'rdy' : ''}"><p>Your pickup number</p><b>${pn}</b><p>${rdy ? 'Ready! Please collect it from the counter.' : act ? "Keep this page open. We'll ring here when it's ready." : 'All done.'}</p></div>` : ''}${st.orders.map(o => `<div class="ord"><div class="hd">${o.status === 'cancelled' ? '' : cup(o.status)}<div class="grow"><h3>${stat(o.status)[0]}</h3><p>${esc(o.status === 'cancelled' ? o.reason || '' : stat(o.status)[1])}</p><p class="muted" style="font-size:14px">Order ${o.n}, ${clock(o.at)}</p></div></div><ul>${o.items.map(i => `<li><span>${i.q} ×</span><span class="grow">${i.s === 'cancelled' ? `<s>${esc(i.name)}</s> not available` : esc(i.name)}${i.v ? ` (${esc(i.v)})` : ''}${i.a && i.a.length ? `<br><small class="muted">${extras(i)}</small>` : ''}${i.note ? `<br><small class="muted">${esc(i.note)}</small>` : ''}</span><span>${i.s === 'cancelled' ? '' : inr(i.p * i.q)}</span></li>`).join('')}</ul>${o.note ? `<p class="muted" style="margin-top:8px">“${esc(o.note)}”</p>` : ''}<div class="row" style="margin-top:8px">${o.status === 'new' ? `<button class="link" data-a="cancel" data-id="${o.id}">Cancel order</button>` : `<button class="link" data-a="again" data-id="${o.id}">Order again</button>`}</div></div>`).join('')}
   <div style="margin-top:20px"><h3 style="font-size:22px">Bill so far</h3><div class="sum"><span>Items</span><span>${inr(b.sub)}</span></div>${+b.tax ? `<div class="sum"><span>${esc(c.tax_label || 'Tax')} ${+b.tax_pct}%</span><span>${inr(b.tax)}</span></div>` : ''}<div class="sum tot"><span>Total</span><span>${inr(b.total)}</span></div>
   ${b.total > 0 && ppl.length > 1 ? `<details style="margin:10px 0"><summary class="link">Split the bill</summary>${ppl.map(p => `<div class="sum"><span>${esc(p)}'s items</span><span>${inr(b.sub ? Math.round(by[p] / b.sub * b.total) : 0)}</span></div>`).join('')}<div class="sum muted"><span>Or equally between ${n}</span><span>${inr(Math.ceil(b.total / n))} each</span></div></details>` : ''}</div>
-  <div class="stack" style="margin-top:14px">${reqOf('bill') ? `<p><b>We're bringing your bill.</b> ${esc(reqOf('bill').note)}</p>` : b.total > 0 ? `<p>Ready to pay? Pick how, and we'll bring the bill.${act ? ' Some items are still on the way.' : ''}</p><div class="chips">${['UPI', 'Cash', 'Card'].map(p => `<button data-a="bill" data-p="${p}">${p}</button>`).join('')}</div>` : ''}${upi && !act ? `<a class="btn wide line" href="${esc(upi)}">Pay ${inr(b.total)} in your UPI app</a><p class="muted" style="font-size:14.5px">Show the payment screen to our staff so they can confirm it.</p>` : ''}</div>`, { cls: 'orders' });
+  <div class="stack" style="margin-top:14px">${st.pickup ? (b.total > 0 ? '<p><b>Pay at the counter when you collect.</b></p>' : '') : reqOf('bill') ? `<p><b>We're bringing your bill.</b> ${esc(reqOf('bill').note)}</p>` : b.total > 0 ? `<p>Ready to pay? Pick how, and we'll bring the bill.${act ? ' Some items are still on the way.' : ''}</p><div class="chips">${['UPI', 'Cash', 'Card'].map(p => `<button data-a="bill" data-p="${p}">${p}</button>`).join('')}</div>` : ''}${upi && !act ? `<a class="btn wide line" href="${esc(upi)}">Pay ${inr(b.total)} in your UPI app</a><p class="muted" style="font-size:14.5px">Show the payment screen to our staff so they can confirm it.</p>` : ''}</div>`, { cls: 'orders' });
 }
 const openCall = () => { sheet('', { cls: 'call' }); drawCall(); };
 function drawCall() {
-  const I = { waiter: 'bell', water: 'water', cutlery: 'fork', clean: 'clean' };
+  const I = st.pickup ? { waiter: 'bell', cutlery: 'fork' } : { waiter: 'bell', water: 'water', cutlery: 'fork', clean: 'clean' };
   sheet(`<h2 class="sheet-h">What do you need?</h2><div class="stack"><div class="ask">${Object.keys(I).map(t => `<button data-a="ask" data-t="${t}" class="${reqOf(t) ? 'on' : ''}">${ic(reqOf(t) ? 'check' : I[t])}<span>${LABEL[t]}${reqOf(t) ? '<br><small>We\'ve been told. Coming!</small>' : ''}</span></button>`).join('')}</div><label>Something else<textarea id="askn" rows="2" maxlength="200" placeholder="Tell us what you need"></textarea></label><button class="btn wide" data-a="askn">Send to staff</button>${st.reqs.filter(r => r.type === 'other').map(r => `<p class="muted">Sent: “${esc(r.note)}”</p>`).join('')}</div>`, { cls: 'call' });
 }
 async function ask(t, note = '') { muts++; const r = await rpc('ask', { p_token: tok, p_type: t, p_note: note }, 1); if (r.error) { if (r.error === 'geo_again') after = null; return fail(r); } muts++; document.activeElement && document.activeElement.blur(); apply(r); toast('Our staff have been told'); }
@@ -256,7 +266,7 @@ function openBrowse() {
 function thanks() {
   if (sheetCls() === 'thanks') return; const c = M.cafe, some = st.orders.some(o => o.status !== 'cancelled'), ig = (c.instagram || '').replace(/^@/, ''); $('#cartbar').hidden = true; $('#dock').hidden = true;
   const b = st.bill, gr = /^https:/.test(c.review_url || '') ? c.review_url : '';
-  sheet(`${mark0()}<div class="stack"><div style="text-align:center"><h2 class="sheet-h">${some ? 'Thank you for coming!' : 'This table has been closed'}</h2>${some ? '' : '<p>Scan the table code again to start a new order.</p>'}</div>
+  sheet(`${mark0()}<div class="stack"><div style="text-align:center"><h2 class="sheet-h">${some ? 'Thank you for coming!' : st.pickup ? 'This order has been closed' : 'This table has been closed'}</h2>${some ? '' : '<p>Scan the QR code again to start a new order.</p>'}</div>
   ${some ? `<div class="total"><div class="sum"><span>Items</span><span>${inr(b.sub)}</span></div>${+b.discount ? `<div class="sum"><span>Discount</span><span>- ${inr(b.discount)}</span></div>` : ''}${+b.tax ? `<div class="sum"><span>${esc(c.tax_label || 'Tax')} ${+b.tax_pct}%</span><span>${inr(b.tax)}</span></div>` : ''}<div class="sum tot"><span>${{ cash: 'Paid in cash', upi: 'Paid by UPI', card: 'Paid by card' }[st.pay] || 'Total'}</span><span>${inr(b.total)}</span></div></div>
   ${gr ? `<a class="btn wide go rev" target="_blank" rel="noopener" href="${esc(gr)}">${ic('star')} Review us on Google</a>` : ''}<div id="rate" class="stack" style="text-align:center">${st.rated ? '' : rateHtml()}</div>` : ''}
   <div style="text-align:center">${ig ? `<a class="link" target="_blank" rel="noopener" href="https://instagram.com/${encodeURIComponent(ig)}">Follow @${esc(ig)} on Instagram</a><br>` : ''}<button class="link" data-a="done">Done</button></div></div>`, { cls: 'thanks', lock: true });
