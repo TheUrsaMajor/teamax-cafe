@@ -35,7 +35,7 @@ const step = (i, big) => {
   return `<span class="step"><button data-a="less" data-id="${i.id}" aria-label="One less ${esc(i.n)}">${ic('minus')}</button><b>${n}</b><button data-a="add" data-id="${i.id}" aria-label="One more ${esc(i.n)}">${ic('plus')}</button></span>`;
 };
 const pr = i => i.v ? '<small>From</small> ' + inr(Math.min(...i.v.map(v => v.p))) : inr(i.p);
-const card = i => `<article class="it ${i.off ? 'off' : ''}" id="i-${i.id}"><div class="grow" ><div data-a="open" data-id="${i.id}">${dot(i.t)}${i.v ? dot('veg') + ' ' + dot('nonveg') : ''} <h3>${esc(i.n)}</h3>${i.tag ? `<span class="tagl">${esc(i.tag)}</span>` : ''}<p class="d">${esc(i.d || '')}</p></div><div class="foot"><span class="p">${pr(i)}</span><span data-step="${i.id}">${step(i)}</span></div></div></article>`;
+const card = i => `<article class="it ${i.off ? 'off' : ''}" id="i-${i.id}"><div class="grow" ><div data-a="open" data-id="${i.id}">${dot(i.t)}${i.v ? dot('veg') + ' ' + dot('nonveg') : ''} <h3>${esc(i.n)}</h3>${i.tag ? `<span class="tagl">${esc(i.tag)}</span>` : ''}<p class="d">${esc(i.d || '')}</p></div><div class="foot"><span class="p">${pr(i)}</span><span class="act">${i.off ? '' : `<button class="cz" data-a="open" data-id="${i.id}" aria-label="Customise ${esc(i.n)}">Customise</button>`}<span data-step="${i.id}">${step(i)}</span></span></div></div></article>`;
 const isVeg = i => i.t === 'veg' || (i.v && i.v.some(v => v.t === 'veg'));
 const match = i => (!vegOnly || isVeg(i)) && (!query || (i.n + ' ' + (i.d || '') + ' ' + (M.cats.find(c => c.id === i.c) || {}).name).toLowerCase().includes(query));
 function drawItems() {
@@ -208,7 +208,7 @@ function openItem(id) {
   sheet(`<h2 class="sheet-h">${esc(i.n)}</h2><div class="stack"><p>${dot(i.t)} ${esc(i.d || '')}</p>${!i.t && !i.v ? '<p class="muted">Ask our staff if this is veg or non-veg.</p>' : ''}
   ${i.v ? `<div role="radiogroup" aria-label="Choose one">${i.v.filter(v => !vegOnly || v.t === 'veg').map(v => `<label class="opt"><input type="radio" name="v" value="${esc(v.n)}" ${v.n === pick.v ? 'checked' : ''}>${dot(v.t)} ${esc(v.n)}<b>${inr(v.p)}</b></label>`).join('')}</div>` : ''}
   ${xs.length && !i.off ? `<div role="group" aria-label="Add extras"><p><b>Add extras</b></p>${xs.map(x => `<label class="opt"><input type="checkbox" name="x" value="${esc(x.n)}">${esc(x.n)}<b>+ ${inr(x.p)}</b></label>`).join('')}</div>` : ''}
-  ${i.off ? '<p class="err">Sold out today.</p>' : `<div class="chips">${QUICK[drink ? 'drink' : 'food'].map(t => `<button type="button" data-a="chip" data-t="${t}">${t}</button>`).join('')}</div><label>Note for the kitchen<input id="inote" maxlength="120" placeholder="Anything we should know?" autocomplete="off"></label></div><div class="foot-btn row"><span class="step big"><button data-a="pq" data-d="-1" aria-label="One less">${ic('minus')}</button><b id="pq">1</b><button data-a="pq" data-d="1" aria-label="One more">${ic('plus')}</button></span><button class="btn grow go" data-a="pickadd" id="pa"></button>`}</div>`, { cls: 'item' });
+  ${i.off ? '<p class="err">Sold out today.</p>' : `<div class="chips">${QUICK[drink ? 'drink' : 'food'].filter(t => !(/ice/.test(t) && /^chai|hot/i.test(c.name))).map(t => `<button type="button" data-a="chip" data-t="${t}">${t}</button>`).join('')}</div><label>Note for the kitchen<input id="inote" maxlength="120" placeholder="Anything we should know?" autocomplete="off"></label></div><div class="foot-btn row"><span class="step big"><button data-a="pq" data-d="-1" aria-label="One less">${ic('minus')}</button><b id="pq">1</b><button data-a="pq" data-d="1" aria-label="One more">${ic('plus')}</button></span><button class="btn grow go" data-a="pickadd" id="pa"></button>`}</div>`, { cls: 'item' });
   drawPick(); $$('#sheet input[name=v]').forEach(r => r.addEventListener('change', () => { pick.v = r.value; drawPick(); }));
   $$('#sheet input[name=x]').forEach(r => r.addEventListener('change', () => { pick.a = $$('#sheet input[name=x]:checked').map(x => x.value); drawPick(); }));
 }
@@ -292,7 +292,9 @@ actions({
   open: d => openItem(+d.id), veg: (d, b) => { vegOnly = !vegOnly; b.setAttribute('aria-pressed', vegOnly); drawItems(); toMenuTop(); },
   jump: d => { closeSheet(); goTo('c-' + d.id); }, toitem: d => { closeSheet(); goTo('i-' + d.id, true); }, browse: openBrowse,
   fold,
-  add: d => { const i = item(+d.id); if (!i) return; if (i.v || addonsOf(i).length) return openItem(i.id); need(() => add(i.id)); },
+  add: d => { const i = item(+d.id); if (!i) return; if (i.v) return openItem(i.id);
+    // + on something already in the cart adds one more of the same, with its note and add-ons
+    const ls = st ? st.cart.filter(c => c.item === i.id && c.g === st.me) : []; if (ls.length === 1 && valid(ls[0])) return ls[0].q < 20 && setQty(ls[0], ls[0].q + 1); if (ls.length > 1) return openCart(); need(() => add(i.id)); },
   less: d => { const ls = st.cart.filter(c => c.item === +d.id && c.g === st.me); if (ls.length > 1) return openCart(); if (ls[0]) setQty(ls[0], ls[0].q - 1); },
   lq: d => { const l = st.cart.find(c => String(c.id) === d.id); if (l) setQty(l, Math.min(20, l.q + +d.d)); },
   pq: d => { pick.q = Math.max(1, Math.min(20, pick.q + +d.d)); drawPick(); },
