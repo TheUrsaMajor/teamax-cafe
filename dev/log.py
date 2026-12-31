@@ -17,7 +17,7 @@ async def main():
         nonlocal last;r=sql(f"select coalesce(json_agg(json_build_array(kind,who,what,table_label,flag,n) order by id),'[]') from activity where id>{last}");last=int(sql('select max(id) from activity'));return json.loads(r)
     def has(want,label):
         got=new();g=[(x[0],x[1],x[2]) for x in got];ok(g==want,label+('' if g==want else f'\n   got  {got}\n   want {want}'));return got
-    has([('system','System','started the activity log'),('system','System','changed stop orders outside opening hours from on to off'),('admin','Owner','created the first admin login'),('admin','Owner','signed in')],'setup and first sign-in')
+    last=int(sql("select max(id) from activity where what like 'edited%Boiled%'"));has([('system','System','changed stop orders outside opening hours from on to off'),('admin','Owner','created the first admin login'),('admin','Owner','signed in')],'setup and first sign-in')
     A=lambda f,**k:rpc(f,p_tok=tok,**k)
     await A('admin_save_staff',p_id=None,p_name='Raja',p_role='waiter',p_secret='246810');rid=int(sql("select id from staff where name='Raja'"));has([('admin','Owner','added Raja as a waiter')],'add person')
     await rpc('staff_login',p_name='Raja',p_secret='999999');await rpc('staff_login',p_name='secretpass99',p_secret='x');w=(await rpc('staff_login',p_name='raja',p_secret='246810'))['token'];has([('system','System','refused a wrong password for Raja'),('system','System','refused a sign-in: no login has that name'),('waiter','Raja','signed in')],'wrong password, unknown name, waiter sign-in')

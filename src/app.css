@@ -53,3 +53,4 @@ body{padding-bottom:calc(210px + var(--safe))}
 
 .pno{background:var(--sun);border-radius:18px;text-align:center;padding:14px 16px;margin:4px 0 14px;font-weight:600}.pno b{display:block;font:400 76px/1 var(--disp);margin:4px 0}.pno.rdy{background:var(--teal)}
 .pno{clear:both}
+.okp{background:#D9F6F1;border-radius:14px;padding:13px 15px}.pqr{text-align:center;border:2px solid var(--line);border-radius:16px;padding:14px}.pqr svg{width:min(220px,70vw);height:auto;display:block;margin:0 auto 8px}

@@ -94,6 +94,15 @@ if (window.visualViewport) { const vv = window.visualViewport, fit = () => { con
 export const isOpen = () => !!sheetEl && sheetEl.classList.contains('on');
 export const sheetCls = () => isOpen() ? $('.panel', sheetEl).dataset.cls : '';
 export function closeSheet() { if (!isOpen()) return; sheetEl.classList.remove('on'); document.body.classList.remove('noscroll'); const f = onClose; onClose = null; f && f(); }
+// The cafe's own payment QR with the amount filled in. upi_id is either name@bank or the whole upi:// link read from the counter QR.
+export function upi(c) {
+  const raw = String(c && c.upi_id || '').trim(), q = {}; (/^upi:/i.test(raw) ? raw.split('?')[1] || '' : 'pa=' + raw).split('&').forEach(x => { const i = x.indexOf('='); try { q[x.slice(0, i)] = decodeURIComponent(x.slice(i + 1)); } catch (e) {} });
+  return /^[\w.-]+@[\w.-]+$/.test(q.pa || '') ? q : null;
+}
+export function payLink(c, amount, note) {
+  const q = upi(c); if (!q || !(amount > 0)) return ''; const e = encodeURIComponent;
+  return `upi://pay?pa=${q.pa}&pn=${e(c.upi_name || c.name || 'Cafe')}${/^\d{4}$/.test(q.mc || '') ? '&mc=' + q.mc : ''}${/^[\w-]{1,35}$/.test(q.tr || '') ? '&tr=' + q.tr : ''}&am=${Number(amount).toFixed(2)}&cu=INR&tn=${e(`TeaMax ${note}`.replace(/[^\w ]/g, '').slice(0, 40))}`;
+}
 export function qrSvg(text) {
   return new Promise((ok, no) => {
     const go = () => { const q = window.qrcode(0, 'M'); q.addData(text); q.make(); const n = q.getModuleCount(); let d = ''; for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) d += `M${c} ${r}h1v1h-1z`; ok(`<svg class="qr" viewBox="-2 -2 ${n + 4} ${n + 4}" shape-rendering="crispEdges" role="img" aria-label="QR code"><path fill="#fff" d="M-2-2h${n + 4}v${n + 4}h-${n + 4}z"/><path d="${d}"/></svg>`); };
@@ -102,5 +111,5 @@ export function qrSvg(text) {
 }
 // "Chicken, extra cheese" style line for an ordered item
 export const extras = i => (i.a || []).map(x => '+ ' + esc(x)).join(', ');
-export const LABEL = { waiter: 'Call the waiter', water: 'Drinking water', cutlery: 'Cutlery or tissues', clean: 'Clean the table', bill: 'Bring the bill', other: 'Something else' };
+export const LABEL = { waiter: 'Call the waiter', water: 'Drinking water', cutlery: 'Cutlery or tissues', clean: 'Clean the table', bill: 'Bring the bill', paid: 'Says they have paid', other: 'Something else' };
 export const actions = map => document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (!b || b.disabled) return; const f = b.dataset.a === 'close' ? closeSheet : map[b.dataset.a]; if (f) { if (b.tagName === 'A' && b.getAttribute('href') === '#') e.preventDefault(); f(b.dataset, b, e); } });

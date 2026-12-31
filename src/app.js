@@ -1,4 +1,4 @@
-import { $, $$, esc, inr, img, store, sleep, rpc, live, toast, clock, ic, dot, sheet, closeSheet, isOpen, sheetCls, qrSvg, LABEL, actions, lite, extras } from './common.js';
+import { $, $$, esc, inr, img, store, sleep, rpc, live, toast, clock, ic, dot, sheet, closeSheet, isOpen, sheetCls, qrSvg, LABEL, actions, lite, extras, upi, payLink } from './common.js';
 import { browse, fold, imgCls } from './browse.js';
 
 const qs = new URLSearchParams(location.search), hash = new URLSearchParams(location.hash.slice(1));
@@ -121,6 +121,7 @@ function apply(n) {
   if (o && o.sid === n.sid) {
     for (const c of n.cart) if (c.g !== n.me) { const p = o.cart.find(x => x.id === c.id); if (!p || p.q < c.q) { const i = item(c.item); i && toast(`${guest(c.g).n} added ${i.n}`); break; } }
     for (const x of n.orders) { const p = o.orders.find(y => y.id === x.id); if (!p && x.by !== me().n) toast(`${x.by} sent the order to the kitchen`); if (p && p.status !== x.status && SAY[x.status] && !(x.status === 'cancelled' && x.staff === me().n)) { toast(n.pickup && SAYP[x.status] || SAY[x.status], x.status === 'cancelled'); if (n.pickup && x.status === 'ready') { ring(); if (!n.closed && !['cart', 'item'].includes(sheetCls())) openOrders(); } navigator.vibrate && x.status !== 'cancelled' && navigator.vibrate([80, 60, 80]); } }
+    const hadClaim = o.reqs.some(r => r.type === 'paid'); if (+n.bill.paid > +o.bill.paid) { toast('Payment received. Thank you!'); navigator.vibrate && navigator.vibrate(80); } else if (hadClaim && !n.closed && !n.reqs.some(r => r.type === 'paid')) toast("Our staff can't see your payment yet. Please show them your payment screen.", true);
     if (o.label !== n.label && !n.pickup) toast(`You've been moved to ${n.label}`);
   }
   if (M && n.v !== M.v) loadMenu();
@@ -235,16 +236,29 @@ const STAT = { new: ['Sent', 'Waiting for our staff to confirm'], accepted: ['Be
 const STATP = { ready: ['Ready to collect', 'Come to the counter and show your number'], served: ['Collected', 'Enjoy!'] }, stat = s => st.pickup && STATP[s] || STAT[s];
 const openOrders = () => { sheet('', { cls: 'orders' }); drawOrders(); };
 const reqOf = t => st.reqs.find(r => r.type === t);
+// Paying: the guest's own UPI app opens with the amount filled in. Only our staff can see that the money came, so they confirm it.
+let payOpen = false, payQr = {};
+function payBox(act) {
+  const b = st.bill, c = M.cafe, due = +b.due, link = payLink(c, due, st.label), wait = st.orders.some(o => o.status === 'new'), claim = reqOf('paid');
+  const got = +b.paid > 0 ? `<div class="sum"><span>Paid by UPI</span><span>- ${inr(b.paid)}</span></div><div class="sum tot"><span>Left to pay</span><span>${inr(due)}</span></div>` : '';
+  if (!(b.total > 0)) return ''; if (due <= 0) return `${got}<p class="okp"><b>Payment received. Thank you!</b></p>`;
+  if (claim) return `${got}<p class="okp"><b>We're checking your payment of ${esc(claim.note)}.</b><br>Please keep your payment screen ready to show our staff.</p>`;
+  let h = '';
+  if (link && !wait) { if (payOpen && !payQr[link]) qrSvg(link).then(s => { payQr = { [link]: s }; if (sheetCls() === 'orders') drawOrders(); }).catch(() => {});
+    h = `<a class="btn wide go" href="${esc(link)}">Pay ${inr(due)} by UPI</a><button class="btn wide line" data-a="saypaid">I've paid, tell the staff</button><button class="link" data-a="payqr" aria-expanded="${payOpen}">${payOpen ? 'Hide the QR code' : 'App not opening? Use a QR code'}</button>${payOpen ? `<div class="pqr">${payQr[link] || '<div style="height:220px"></div>'}<p><b>${inr(due)}</b> to ${esc(c.upi_name || c.name)}</p><p class="muted">A friend can scan this. On this phone, take a screenshot, then open it from the gallery in your UPI app.</p><button class="btn sm line" data-a="copyupi">Copy UPI ID</button></div>` : ''}`; }
+  else if (link) h = '<p class="muted">You can pay here as soon as we accept your order.</p>';
+  const ask = st.pickup ? `<p>${link ? 'Or pay' : '<b>Pay'} at the counter when you collect.${link ? '' : '</b>'}</p>` : reqOf('bill') ? `<p><b>We're bringing your bill.</b> ${esc(reqOf('bill').note)}</p>` : `<p>${link ? 'Or pay our staff at the table:' : `Ready to pay? Pick how, and we'll bring the bill.${act ? ' Some items are still on the way.' : ''}`}</p><div class="chips">${(link ? ['Cash', 'Card'] : ['UPI', 'Cash', 'Card']).map(p => `<button data-a="bill" data-p="${p}">${p}</button>`).join('')}</div>`;
+  return got + h + ask;
+}
 function drawOrders() {
   if (!st.orders.length) return sheet(`<h2 class="sheet-h">Orders and bill</h2><div class="stack"><p>You haven't ordered yet. Once you do, you can follow it here.</p><button class="btn wide" data-a="close">Browse the menu</button></div>`, { cls: 'orders' });
   const b = st.bill, by = {}; st.orders.forEach(o => o.status !== 'cancelled' && o.items.forEach(i => { if (i.s !== 'cancelled') by[i.who] = (by[i.who] || 0) + i.p * i.q; }));
   const ppl = Object.keys(by), act = st.orders.some(o => ['new', 'accepted', 'ready'].includes(o.status)), n = Math.max(1, st.guests.filter(g => !g.s).length), c = M.cafe;
-  const upi = c.upi_id && b.total > 0 ? `upi://pay?pa=${encodeURIComponent(c.upi_id)}&pn=${encodeURIComponent(c.upi_name || c.name)}&am=${b.total}&cu=INR&tn=${encodeURIComponent(st.label)}` : '';
   const rdy = st.orders.some(o => o.status === 'ready'), pn = pickNo();
   sheet(`<h2 class="sheet-h">Orders and bill</h2>${pn ? `<div class="pno ${rdy ? 'rdy' : ''}"><p>Your pickup number</p><b>${pn}</b><p>${rdy ? 'Ready! Please collect it from the counter.' : act ? "Keep this page open. We'll ring here when it's ready." : 'All done.'}</p></div>` : ''}${st.orders.map(o => `<div class="ord"><div class="hd">${o.status === 'cancelled' ? '' : cup(o.status)}<div class="grow"><h3>${stat(o.status)[0]}</h3><p>${esc(o.status === 'cancelled' ? o.reason || '' : stat(o.status)[1])}</p><p class="muted" style="font-size:14px">Order ${o.n}, ${clock(o.at)}</p></div></div><ul>${o.items.map(i => `<li><span>${i.q} ×</span><span class="grow">${i.s === 'cancelled' ? `<s>${esc(i.name)}</s> not available` : esc(i.name)}${i.v ? ` (${esc(i.v)})` : ''}${i.a && i.a.length ? `<br><small class="muted">${extras(i)}</small>` : ''}${i.note ? `<br><small class="muted">${esc(i.note)}</small>` : ''}</span><span>${i.s === 'cancelled' ? '' : inr(i.p * i.q)}</span></li>`).join('')}</ul>${o.note ? `<p class="muted" style="margin-top:8px">“${esc(o.note)}”</p>` : ''}<div class="row" style="margin-top:8px">${o.status === 'new' ? `<button class="link" data-a="cancel" data-id="${o.id}">Cancel order</button>` : `<button class="link" data-a="again" data-id="${o.id}">Order again</button>`}</div></div>`).join('')}
   <div style="margin-top:20px"><h3 style="font-size:22px">Bill so far</h3><div class="sum"><span>Items</span><span>${inr(b.sub)}</span></div>${+b.tax ? `<div class="sum"><span>${esc(c.tax_label || 'Tax')} ${+b.tax_pct}%</span><span>${inr(b.tax)}</span></div>` : ''}<div class="sum tot"><span>Total</span><span>${inr(b.total)}</span></div>
   ${b.total > 0 && ppl.length > 1 ? `<details style="margin:10px 0"><summary class="link">Split the bill</summary>${ppl.map(p => `<div class="sum"><span>${esc(p)}'s items</span><span>${inr(b.sub ? Math.round(by[p] / b.sub * b.total) : 0)}</span></div>`).join('')}<div class="sum muted"><span>Or equally between ${n}</span><span>${inr(Math.ceil(b.total / n))} each</span></div></details>` : ''}</div>
-  <div class="stack" style="margin-top:14px">${st.pickup ? (b.total > 0 ? '<p><b>Pay at the counter when you collect.</b></p>' : '') : reqOf('bill') ? `<p><b>We're bringing your bill.</b> ${esc(reqOf('bill').note)}</p>` : b.total > 0 ? `<p>Ready to pay? Pick how, and we'll bring the bill.${act ? ' Some items are still on the way.' : ''}</p><div class="chips">${['UPI', 'Cash', 'Card'].map(p => `<button data-a="bill" data-p="${p}">${p}</button>`).join('')}</div>` : ''}${upi && !act ? `<a class="btn wide line" href="${esc(upi)}">Pay ${inr(b.total)} in your UPI app</a><p class="muted" style="font-size:14.5px">Show the payment screen to our staff so they can confirm it.</p>` : ''}</div>`, { cls: 'orders' });
+  <div class="stack" style="margin-top:14px">${payBox(act)}</div>`, { cls: 'orders' });
 }
 const openCall = () => { sheet('', { cls: 'call' }); drawCall(); };
 function drawCall() {
@@ -287,6 +301,9 @@ actions({
   cart: openCart, orders: openOrders, call: openCall, place,
   cancel: async (d, b) => { if (!b._s) { b._s = 1; b.textContent = 'Tap again to cancel'; return; } b.disabled = true; muts++; const r = await rpc('cancel_order', { p_token: tok, p_order: +d.id }, 1); if (r.error) { fail(r); return refresh(); } muts++; apply(r); toast('Order cancelled'); },
   again: d => { const o = st.orders.find(x => x.id === +d.id); let n = 0; o.items.forEach(i => { const m = item(i.item); if (m && !m.off && i.s !== 'cancelled') { add(i.item, i.v, i.q, i.note, i.a || []); n++; } }); n ? openCart() : toast('Those items are not available right now.', true); },
+  payqr: () => { payOpen = !payOpen; drawOrders(); },
+  saypaid: async (d, b) => { b.disabled = true; muts++; const r = await rpc('say_paid', { p_token: tok }, 1); muts++; if (r.error) { b.disabled = false; return r.error === 'not_accepted' ? toast('Please wait until we accept your last order.', true) : fail(r); } apply(r); toast('Our staff will check and confirm'); },
+  copyupi: async () => { const id = upi(M.cafe).pa; try { await navigator.clipboard.writeText(id); toast('UPI ID copied'); } catch (e) { sheet(`<h2 class="sheet-h">UPI ID</h2><p style="user-select:all;-webkit-user-select:all;overflow-wrap:anywhere"><b>${esc(id)}</b></p>`, { cls: 'uid' }); } },
   bill: d => ask('bill', 'Paying by ' + d.p), ask: d => reqOf(d.t) ? toast('We already know. Coming!') : ask(d.t), askn: () => { const v = $('#askn').value.trim(); v ? ask('other', v) : $('#askn').focus(); },
   invite, share: d => navigator.share({ title: 'TeaMax Cafe', text: `Join ${st.label} at TeaMax Cafe`, url: d.u }).catch(() => {}),
   star: d => { const v = $('#rc') ? $('#rc').value : ''; stars = +d.n; $('#rate').innerHTML = rateHtml(); $('#rc').value = v; },
