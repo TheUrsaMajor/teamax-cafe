@@ -1,6 +1,6 @@
 // The "Browse menu" sheet: groups, their sections, and the items inside each one. Used by the customer menu, waiter screen and admin panel.
 import { $, $$, esc, img, inr, ic, dot, sheet, closeSheet } from './common.js';
-const CUT = /img\/(chai|coffee|coldcoffee|burger|sandwich)\.webp$/;
+const CUT = /img\/(chai|coffee|coldcoffee|burger|sandwich|combo)\.webp$|img\/(seafood|hotchocolate)\.svg$/;
 export const imgCls = u => CUT.test(u || '') ? 'cut' : '';
 const row = r => `<div class="br ${r.on ? 'on' : ''}"><button class="bj" data-a="jump" data-id="${r.id}">${r.pic ? `<img class="${imgCls(r.pic)}" loading="lazy" decoding="async" width="46" height="46" src="${img(r.pic)}" alt="">` : `<i style="background:${esc(r.color)}"></i>`}<span><b>${esc(r.name)}</b><small id="n-${r.id}">${r.count}</small></span></button><button class="bf" data-a="fold" data-id="${r.id}" data-n="${esc(r.name)}" aria-expanded="false" aria-label="Show items in ${esc(r.name)}">${ic('down')}</button></div><ul id="f-${r.id}" hidden>${r.items}</ul>`;
 // secs: [{ id, name, group, pic, color, count, items, on }]. Sections without a group come first when top is set, otherwise under "More".

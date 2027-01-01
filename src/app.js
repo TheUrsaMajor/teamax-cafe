@@ -11,9 +11,13 @@ let vegOnly = false, query = '', pend = 0, muts = 0, chain = Promise.resolve(), 
 if (hash.get('s')) { store.set(TK, hash.get('s')); history.replaceState(null, '', location.pathname + location.search); }
 if (TABLE) tok = store.get(TK);
 const item = id => M && M.items.find(i => i.id === id);
-const addonsOf = i => { if (!i || i.na) return []; const c = M.cats.find(x => x.id === i.c); return (c && c.a) || []; };
-const priceOf = (i, v, a = []) => { if (!i) return 0; let p = i.p; if (i.v) { const x = i.v.find(y => y.n === v); p = x ? x.p : 0; } const all = addonsOf(i); return p + a.reduce((t, n) => t + ((all.find(y => y.n === n) || {}).p || 0), 0); };
-const valid = c => { const i = item(c.item), all = addonsOf(i); return !!i && !i.off && (i.v ? i.v.some(y => y.n === c.v) : !c.v) && (c.a || []).every(n => all.some(y => y.n === n)); };
+// Combos can have "pick one" choices. What was picked is kept with the option, like "Veg, Chips".
+const groupsOf = (i, b) => (i.ch || []).filter(g => !g.for || g.for.includes(b));
+const baseOf = (i, v) => i.ch && i.v ? v.split(', ')[0] : v;
+const okV = (i, v) => { const b = baseOf(i, v); if (i.v ? !i.v.some(y => y.n === b) : !i.ch && v) return false; if (!i.ch) return true; const p = v ? v.split(', ') : [], r = i.v ? p.slice(1) : p, g = groupsOf(i, i.v ? b : ''); return r.length === g.length && g.every((x, k) => x.o.includes(r[k])); };
+const addonsOf = i => { if (!i || i.na) return []; if (i.a) return i.a; const c = M.cats.find(x => x.id === i.c); return (c && c.a) || []; };
+const priceOf = (i, v, a = []) => { if (!i) return 0; let p = i.p; if (i.v) { const b = baseOf(i, v), x = i.v.find(y => y.n === b); p = x ? x.p : 0; } const all = addonsOf(i); return p + a.reduce((t, n) => t + ((all.find(y => y.n === n) || {}).p || 0), 0); };
+const valid = c => { const i = item(c.item), all = addonsOf(i); return !!i && !i.off && okV(i, c.v || '') && (c.a || []).every(n => all.some(y => y.n === n)); };
 const same = (a, b) => (a || []).join('|') === (b || []).join('|');
 const light = c => { const n = parseInt((c || '#fff').slice(1), 16); return (n >> 16) * .299 + (n >> 8 & 255) * .587 + (n & 255) * .114 > 135; };
 const me = () => st && st.guests.find(g => g.id === st.me);
@@ -208,15 +212,20 @@ const need = f => { if (st && !st.closed) return f(); if (!TABLE || !info || inf
 // ---------- sheets ----------
 const QUICK = { drink: ['Less sugar', 'No sugar', 'Less ice'], food: ['Less spicy', 'Extra spicy', 'No onion'] };
 function openItem(id) {
-  const i = item(id); if (!i) return; const c = M.cats.find(x => x.id === i.c) || {}; const drink = /chai|coffee|shake|mojito|lassi|smoothie/i.test(c.name);
-  pick = { id, q: 1, v: i.v ? (vegOnly ? i.v.find(v => v.t === 'veg') : i.v[0]).n : '', drink }; const xs = addonsOf(i); pick.a = (want[id] || []).filter(n => xs.some(x => x.n === n));
+  const i = item(id); if (!i) return; const c = M.cats.find(x => x.id === i.c) || {}; const drink = /chai|coffee|shake|mojito|lassi|smoothie|chocolate/i.test(c.name);
+  pick = { id, q: 1, b: i.v ? (vegOnly ? i.v.find(v => v.t === 'veg') : i.v[0]).n : '', c: {}, drink }; setV(i); const xs = addonsOf(i); pick.a = (want[id] || []).filter(n => xs.some(x => x.n === n));
   sheet(`<h2 class="sheet-h">${esc(i.n)}</h2><div class="stack"><p>${dot(i.t)} ${esc(i.d || '')}</p>${!i.t && !i.v ? '<p class="muted">Ask our staff if this is veg or non-veg.</p>' : ''}
-  ${i.v ? `<div role="radiogroup" aria-label="Choose one">${i.v.filter(v => !vegOnly || v.t === 'veg').map(v => `<label class="opt"><input type="radio" name="v" value="${esc(v.n)}" ${v.n === pick.v ? 'checked' : ''}>${dot(v.t)} ${esc(v.n)}<b>${inr(v.p)}</b></label>`).join('')}</div>` : ''}
+  ${i.v ? `<div role="radiogroup" aria-label="Choose one">${i.v.filter(v => !vegOnly || v.t === 'veg').map(v => `<label class="opt"><input type="radio" name="v" value="${esc(v.n)}" ${v.n === pick.b ? 'checked' : ''}>${dot(v.t)} ${esc(v.n)}<b>${inr(v.p)}</b></label>`).join('')}</div>` : ''}${i.ch ? `<div id="chs">${choices(i)}</div>` : ''}
   ${xs.length && !i.off ? `<div role="group" aria-label="Add extras"><p><b>Add extras</b></p>${xs.map(x => `<label class="opt"><input type="checkbox" name="x" value="${esc(x.n)}" ${pick.a.includes(x.n) ? 'checked' : ''}>${esc(x.n)}<b>+ ${inr(x.p)}</b></label>`).join('')}</div>` : ''}
   ${i.off ? '<p class="err">Sold out today.</p>' : `<div class="chips">${QUICK[drink ? 'drink' : 'food'].filter(t => !(/ice/.test(t) && /^chai|hot/i.test(c.name))).map(t => `<button type="button" data-a="chip" data-t="${t}">${t}</button>`).join('')}</div><label>Note for the kitchen<input id="inote" maxlength="120" placeholder="Anything we should know?" autocomplete="off"></label></div><div class="foot-btn row"><span class="step big"><button data-a="pq" data-d="-1" aria-label="One less">${ic('minus')}</button><b id="pq">1</b><button data-a="pq" data-d="1" aria-label="One more">${ic('plus')}</button></span><button class="btn grow go" data-a="pickadd" id="pa"></button>`}</div>`, { cls: 'item' });
-  drawPick(); $$('#sheet input[name=v]').forEach(r => r.addEventListener('change', () => { pick.v = r.value; drawPick(); }));
+  drawPick(); $$('#sheet input[name=v]').forEach(r => r.addEventListener('change', () => { pick.b = r.value; if (i.ch) $('#chs').innerHTML = choices(i); setV(i); drawPick(); }));
+  if (i.ch) $('#chs').addEventListener('change', e => { pick.c[e.target.dataset.l] = e.target.value; setV(i); drawPick(); });
   $$('#sheet input[name=x]').forEach(r => r.addEventListener('change', () => { pick.a = $$('#sheet input[name=x]:checked').map(x => x.value); drawPick(); }));
 }
+// The first choice is ready ticked, so a combo still goes in with one tap.
+const got = g => g.o.includes(pick.c[g.l]) ? pick.c[g.l] : g.o[0];
+const setV = i => { pick.v = [pick.b, ...groupsOf(i, pick.b).map(got)].filter(Boolean).join(', '); };
+const choices = i => groupsOf(i, pick.b).map((g, k) => `<div role="radiogroup" aria-label="${esc(g.l)}"><p><b>${esc(g.l)}</b></p>${g.o.map(o => `<label class="opt"><input type="radio" name="c${k}" data-l="${esc(g.l)}" value="${esc(o)}" ${o === got(g) ? 'checked' : ''}>${esc(o)}</label>`).join('')}</div>`).join('');
 const drawPick = () => { const b = $('#pa'); if (b) { b.textContent = `Add for ${inr(pick.q * priceOf(item(pick.id), pick.v, pick.a))}`; $('#pq').textContent = pick.q; } };
 const openCart = () => { sheet('', { cls: 'cart' }); drawCart(); };
 function drawCart() {
@@ -319,7 +328,7 @@ actions({
   jump: d => { closeSheet(); goTo('c-' + d.id); }, toitem: d => { closeSheet(); goTo('i-' + d.id, true); }, browse: openBrowse,
   fold,
   add: d => { const i = item(+d.id); if (!i) return;     // + on something already in the cart adds one more of the same, with its note and add-ons
-    const ls = st ? st.cart.filter(c => c.item === i.id && c.g === st.me) : []; if (ls.length === 1 && valid(ls[0])) return ls[0].q < 20 && setQty(ls[0], ls[0].q + 1); if (ls.length > 1) return openCart(); if (i.v) return openItem(i.id); need(() => { const a = (want[i.id] || []).filter(n => addonsOf(i).some(x => x.n === n)); delete want[i.id]; add(i.id, '', 1, '', a); }); },
+    const ls = st ? st.cart.filter(c => c.item === i.id && c.g === st.me) : []; if (ls.length === 1 && valid(ls[0])) return ls[0].q < 20 && setQty(ls[0], ls[0].q + 1); if (ls.length > 1) return openCart(); if (i.v || i.ch) return openItem(i.id); need(() => { const a = (want[i.id] || []).filter(n => addonsOf(i).some(x => x.n === n)); delete want[i.id]; add(i.id, '', 1, '', a); }); },
   qx: d => { const i = item(+d.id), ls = mine(i), flip = a => a.includes(d.x) ? a.filter(n => n !== d.x) : [...a, d.x].sort(); if (ls.length > 1) return openCart();
     if (!ls.length) { want[i.id] = flip(want[i.id] || []); return steppers(); }
     const l = ls[0], { q, note } = l, a = flip(l.a || []); setQty(l, 0); add(i.id, l.v || '', q, note || '', a); toast(a.includes(d.x) ? `${d.x} added` : `${d.x} removed`); },
@@ -330,7 +339,7 @@ actions({
   pickadd: () => { const p = { ...pick, note: $('#inote').value.trim() }; closeSheet(); need(() => { delete want[p.id]; add(p.id, p.v, p.q, p.note, p.a); toast(`${item(p.id).n} added`); }); },
   cart: openCart, orders: openOrders, call: openCall, place, details: () => details(true),
   cancel: async (d, b) => { if (!b._s) { b._s = 1; b.textContent = 'Tap again to cancel'; return; } b.disabled = true; muts++; const r = await rpc('cancel_order', { p_token: tok, p_order: +d.id }, 1); if (r.error) { fail(r); return refresh(); } muts++; apply(r); toast('Order cancelled'); },
-  again: d => { const o = st.orders.find(x => x.id === +d.id); let n = 0; o.items.forEach(i => { const m = item(i.item); if (m && !m.off && i.s !== 'cancelled') { add(i.item, i.v, i.q, i.note, i.a || []); n++; } }); n ? openCart() : toast('Those items are not available right now.', true); },
+  again: d => { const o = st.orders.find(x => x.id === +d.id); let n = 0; o.items.forEach(i => { const m = item(i.item); if (m && valid({ item: i.item, v: i.v, a: i.a }) && i.s !== 'cancelled') { add(i.item, i.v, i.q, i.note, i.a || []); n++; } }); n ? openCart() : toast('Those items are not available right now.', true); },
   payqr: () => { payOpen = !payOpen; drawOrders(); },
   saypaid: async (d, b) => { b.disabled = true; muts++; const r = await rpc('say_paid', { p_token: tok }, 1); muts++; if (r.error) { b.disabled = false; return r.error === 'not_accepted' ? toast('Please wait until we accept your last order.', true) : fail(r); } apply(r); toast('Our staff will check and confirm'); },
   copyupi: async () => { const id = upi(M.cafe).pa; try { await navigator.clipboard.writeText(id); toast('UPI ID copied'); } catch (e) { sheet(`<h2 class="sheet-h">UPI ID</h2><p style="user-select:all;-webkit-user-select:all;overflow-wrap:anywhere"><b>${esc(id)}</b></p>`, { cls: 'uid' }); } },
