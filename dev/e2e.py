@@ -73,9 +73,10 @@ async def main():
     r=await q.evaluate("async()=>{const k=JSON.parse(localStorage.getItem(Object.keys(localStorage).find(x=>x.startsWith('tm:')&&x.length==13)));const f=await fetch('/rest/v1/rpc/cart_add',{method:'POST',body:JSON.stringify({p_token:k,p_item:1})});return await f.text()}");ok('closed' in r,'phone cannot order after leaving: '+r)
     # staff order on behalf
     await w.click('.tb:has-text("Table 2")')
-    async with w.context.expect_page() as pi: await w.click('[data-a=take]')
-    s=await pi.value;await s.wait_for_timeout(900);await s.locator('.add').nth(0).click();await s.wait_for_timeout(300);await s.click('#cartbar button');await s.click('[data-a=place]');await vis(s,'Order sent');ok(True,'waiter takes order for a table');await s.close()
-    await w.wait_for_timeout(450);await w.click('#alert [data-a=to]');await w.wait_for_timeout(300)
+    await w.wait_for_timeout(400)
+    if await w.locator('[data-a=take]:visible').count(): await w.click('[data-a=take]:visible')
+    await w.wait_for_selector('.opx');await w.locator('.opx').nth(0).click();await w.click('[data-a=opsend]:visible');await vis(w,'sent for Table 2');ok(True,'waiter takes order for a table')
+    await w.wait_for_timeout(450);await w.click('.tabs [data-t=orders]');await w.wait_for_timeout(300);await w.click('.tick.new [data-a=to]');await w.wait_for_timeout(300);await w.click('.tabs [data-t=tables]');await w.wait_for_timeout(300)
     await w.click('.tb:has-text("Table 2")');await w.click('[data-a=mv]');await w.click('[data-a=mvto]:has-text("Table 9")');await w.wait_for_timeout(400);ok(sql("select table_label from orders order by id desc limit 1")=='Table 9','move table')
     # offline
     await d.click('[data-a=close]');await d.wait_for_timeout(400);await d.context.set_offline(True);await d.locator('.add').nth(5).evaluate('e=>e.click()');await vis(d,'No connection');await d.context.set_offline(False);ok(True,'offline is explained')

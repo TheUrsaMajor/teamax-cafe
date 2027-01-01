@@ -35,13 +35,11 @@ async def main():
     await w.click('.tb:has-text("Pickup 3")');await w.click('#askp [data-m=cash]');await expect(w.locator('#toast')).to_contain_text('not ready yet');ok(sql("select status from sessions where label='Pickup 3'")=='open','cannot hand over an unfinished order');await w.click('#sheet [data-a=close]');await w.wait_for_timeout(300)
     for _ in range(2):
         await w.click('.tb.pk');await w.wait_for_timeout(250)
-        async with w.context.expect_page() as pi: await w.click('[data-a=take]')
-        s=await pi.value;await s.wait_for_timeout(900);await s.locator('.add').nth(0).click();await s.wait_for_timeout(300);await s.click('#cartbar button');await s.click('[data-a=place]');await expect(s.locator('.pno b')).to_be_visible();await s.close();await w.wait_for_timeout(300)
+        await w.wait_for_selector('.opx');await w.locator('.opx').nth(0).click();await w.click('[data-a=opsend]:visible');await expect(w.locator('#toast')).to_contain_text('sent for Pickup');await w.wait_for_timeout(500)
         while await w.locator('#alert:not([hidden])').count(): await w.click('#alert [data-a=later]');await w.wait_for_timeout(150)
     ok(sql("select string_agg(label,',' order by label) from sessions where solo and label is not null and status='open'")=='Pickup 2,Pickup 3,Pickup 5,Pickup 6','waiter can start pickup orders for people without a phone, each separate')
     await w.click('.tb:has-text("Pickup 5")');await w.wait_for_timeout(250)
-    async with w.context.expect_page() as pi: await w.click('[data-a=take]')
-    s=await pi.value;await s.wait_for_timeout(900);ok('Pickup 5' in await s.inner_text('#where'),'adding to an existing pickup opens that one');await s.close()
+    await w.click('[data-a=take]');await w.wait_for_selector('.opx');ok('Pickup 5' in await w.inner_text('.oph') and 'Already ordered' in await w.inner_text('#opn'),'adding to an existing pickup opens that one');await w.click('[data-a=opback]');await w.wait_for_timeout(300)
     # parlour
     c=sql("select code from tables where label='TSL 3'");C=await page(360,740);await C.goto(f'{U}/?t={c}');await C.click('[data-a=join]');await C.wait_for_timeout(800);await add(C,'Masala Chai');await C.click('#cartbar button');await C.click('[data-a=place]');await expect(w.locator('#alert .big')).to_have_text('TSL 3',timeout=5000);ok(True,'parlour order reaches the waiter as TSL 3');D=await page(360,740);await D.goto(f'{U}/?t={c}');await expect(D.locator('#cf')).to_be_visible();ok(True,'parlour tables share an order by table code like cafe tables')
     r=await rpc('staff_move',p_tok=tok,p_session=sql("select id from sessions where label='Pickup 2'"),p_table=1);ok(r.get('error')=='gone','a pickup order cannot be moved to a table')

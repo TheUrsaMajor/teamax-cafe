@@ -4,10 +4,11 @@ import { card, conf, BAD } from './printer.js';
 import { pushBox, pushSync, pushActions } from './push.js';
 import { panelBrowse, syncStock, goPanel, fold, tools } from './browse.js';
 import { login, msg } from './login.js';
+import { taking } from './take.js';
 let me = store.get('tm:staff'), S = null, tab = 'orders', menu = null, find = '', offline = 0, skew = 0, snooze = new Map(), ringing = false, ac = null, busy = false, logo = $('.logo').outerHTML, lastUp = 0, ver = 0;
 const now = () => Date.now() + skew;
 const call = async (fn, a = {}) => { ver++; const r = await rpc(fn, { p_tok: me.token, ...a }, 1); ver++; if (r.error === 'auth') { out(); return null; } if (r.error) { toast(msg(r), true); load(); return null; } if (r.orders) apply(r); return r; };
-const out = () => { store.set('tm:staff', null); me = null; S = null; shown = []; ringing = false; $('#alert').hidden = true; closeSheet(); login(false, start); };
+const out = () => { TK.leave(); store.set('tm:staff', null); me = null; S = null; shown = []; ringing = false; $('#alert').hidden = true; closeSheet(); login(false, start); };
 
 // ---------- sound: a loud two-note chime that repeats until someone responds ----------
 function unlock() { try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); if (ac.state !== 'running') ac.resume(); } catch (e) {} wake(); }
@@ -16,7 +17,7 @@ function chime(req) { if (!ac || ac.state !== 'running') return; const t = ac.cu
 let lock; async function wake() { try { if (!lock && navigator.wakeLock) { lock = await navigator.wakeLock.request('screen'); lock.addEventListener('release', () => lock = null); } } catch (e) {} }
 
 // ---------- data ----------
-const net = live((t, ev) => { if (t === 'menu') cafe = null; if (t === 'menu' && tab === 'menu' && !busy) loadStock(); load(); });
+const net = live((t, ev) => { if (t === 'menu') { cafe = null; TK.menu(); } if (t === 'menu' && tab === 'menu' && !busy) loadStock(); load(); });
 let lt, inflight = false, again = false;
 const load = () => { clearTimeout(lt); lt = setTimeout(pull, 80); };
 async function pull() {
@@ -28,9 +29,9 @@ async function pull() {
 let press = 0, dirty = false, hold = false, only = null, by = store.get('tm:by') || 'stage', moved = 0, was = [];
 function apply(r) { if (S && new Date(r.now) < new Date(S.now)) return load(); r.tables = r.tables.map(t => ({ ...t, key: String(t.id) })).concat((r.pickups || []).map(t => ({ ...t, key: t.s.id, pick: true }))); const was = S; S = r; skew = new Date(r.now) - Date.now(); paint(); if (was) auto(was); }
 async function kot(o) { const ok = await printSlip(o, S.mm), c = conf(); if (!ok) return toast(`${o.table}, order ${o.n} did not print. ${BAD}`, true); if (c) toast(`Kitchen slip printed, ${o.table}`); await raw('staff_kot', { p_order: o.id }); load(); }
-// Kitchen slips that print by themselves once an order is accepted, on whichever device that happens. Only devices with a printer and the switch on do this.
+// Kitchen slips that print by themselves once an order is accepted, on whichever device that happens, or when another device's printer failed. Only devices with a printer and the switch on do this.
 const slipped1 = new Set();
-function auto(was) { const c = conf(); if (!c || !c.auto) return; const old = new Map(was.orders.map(o => [o.id, o.status])); S.orders.filter(o => o.status === 'accepted' && !o.kot && !slipped1.has(o.id) && (old.get(o.id) || 'new') === 'new').forEach(o => { slipped1.add(o.id); kot(o); }); }
+function auto(was) { const c = conf(); if (!c || !c.auto) return; const old = new Map(was.orders.map(o => [o.id, o])); S.orders.filter(o => { const p = old.get(o.id); return o.status === 'accepted' && !o.kot && !slipped1.has(o.id) && (!p || p.status === 'new' || p.kot > 0); }).forEach(o => { slipped1.add(o.id); kot(o); }); }
 function paint() { if (hold || press > Date.now()) { dirty = true; return; } dirty = false; draw(); alarm(); }
 document.addEventListener('pointerdown', () => { press = Date.now() + 1500; }, true);
 const release = () => setTimeout(() => { press = 0; if (dirty && S) paint(); }, 60); document.addEventListener('pointerup', release, true); document.addEventListener('pointercancel', release, true);
@@ -81,9 +82,10 @@ function draw() {
     swap(v, html); if ($('.tcs')) $('.tcs').scrollLeft = sx; if (keep) { const e = $(`.tick[data-o="${keep.dataset.o}"]`, v); if (e) scrollBy(0, e.getBoundingClientRect().top - y); }
   }
   if (tab === 'bills') { closed ? drawBills() : swap(v, '<p class="empty">Loading</p>'); loadBills(); }
-  if (tab === 'tables') {
+  if (tab === 'tables' && TK.on()) TK.draw(v);
+  else if (tab === 'tables') {
     const note = t => [S.reqs.some(r => r.session === t.s.id) ? 'Needs help' : '', sum(S.orders.filter(o => o.session === t.s.id))].filter(Boolean).join(', ');
-    const tile = t => t.kind === 'pickup' && !t.pick ? `<button class="tb pk" data-a="table" data-id="${t.key}"><h3>${esc(t.label)}</h3>${t.area ? `<p class="muted">${esc(t.area)}</p>` : ''}<p style="margin-top:auto"><b class="nw">New pickup order</b></p></button>` : `<button class="tb ${t.s ? 'on' : ''}" data-a="table" data-id="${t.key}"><h3>${esc(t.label)}</h3>${t.s ? `${t.pick ? '' : `<p>${t.s.guests} ${t.s.guests === 1 ? 'person' : 'people'}, code ${esc(t.s.code)}</p>`}<p>Since ${clock(t.s.at)}</p>${note(t) ? `<p class="so">${note(t)}</p>` : ''}<b>${inr(t.s.bill.total)}</b>` : '<p class="muted">Free</p>'}</button>`;
+    const tile = t => t.kind === 'pickup' && !t.pick ? `<button class="tb pk" data-a="table" data-id="${t.key}"><h3>${esc(t.label)}</h3>${t.area ? `<p class="muted">${esc(t.area)}</p>` : ''}<p style="margin-top:auto"><b class="nw">${TK.has(t) ? 'Order not sent yet' : 'New pickup order'}</b></p></button>` : `<button class="tb ${t.s ? 'on' : ''}" data-a="table" data-id="${t.key}"><h3>${esc(t.label)}</h3>${t.s ? `${t.pick ? '' : `<p>${t.s.guests} ${t.s.guests === 1 ? 'person' : 'people'}, code ${esc(t.s.code)}</p>`}<p>Since ${clock(t.s.at)}</p>${note(t) ? `<p class="so">${note(t)}</p>` : ''}${TK.has(t) ? '<p class="so err">Order not sent yet</p>' : ''}<b>${inr(t.s.bill.total)}</b>` : TK.has(t) ? '<p class="so err">Order not sent yet</p>' : '<p class="muted">Free</p><p style="margin-top:auto"><b class="nw">Take an order</b></p>'}</button>`;
     const seat = S.tables.filter(t => t.kind !== 'pickup'), pick = S.tables.filter(t => t.kind === 'pickup'), areas = [...new Set(seat.map(t => t.area))], box = (n, l) => `${n ? `<h2 class="ar">${esc(n)}</h2>` : ''}<div class="tg">${l.map(tile).join('')}</div>`;
     swap(v, areas.map(a => box(a || (areas.length > 1 || pick.length ? 'Tables' : ''), seat.filter(t => t.area === a))).join('') + (pick.length ? box('Pickup', pick) : ''));
   }
@@ -112,6 +114,12 @@ async function closeTable(t, m, d, pays) {
   closeSheet(); bt = 0; toast(t.pick ? `${t.label} handed over` : 'Table closed'); return true;
 }
 const BL = billing({ mm: () => S.mm, call, raw, msg, ic, close: closeTable, done: r => { bt = 0; if (r && r.orders) apply(r); else load(); if (tab === 'bills') loadBills(true); } });
+
+// Taking orders. A sent order that starts right away prints its slip here when this device has a printer.
+const TK = taking({ tables: () => S.tables, show: () => { tab = 'tables'; $('#v').innerHTML = ''; $('#v')._h = null; scrollTo(0, 0); barH(); draw(); },
+  send: async a => { ver++; const r = await rpc('staff_take', { p_tok: me.token, ...a }, 2); ver++; return r; },
+  fail: r => { if (r.error === 'auth') { out(); return false; } toast(msg(r), true); load(); return true; },
+  sent: async (r, prn) => { slipped1.add(r.order); snooze.set('o' + r.order, Infinity); const v = $('#v'); if (!TK.on()) { v.innerHTML = ''; v._h = null; } apply(r.state); if (S && dirty) { press = 0; paint(); } const o = prn && order(r.order); if (!o) return; if (!await printSlip({ ...o, kot: 0 }, S.mm)) { toast(`${o.table}, order ${o.n} did not print from this device. ${BAD}`, true); await raw('staff_kot_failed', { p_order: o.id }); load(); } } });
 
 let cur, disc = '', dm = store.get('tm:dm') === '%' ? '%' : '₹';
 // What the discount box is worth in rupees. A percentage is taken off the items and rounded to a whole rupee.
@@ -162,7 +170,7 @@ function alarm() {
 }
 const order = id => S.orders.find(o => o.id === +id);
 actions({
-  ...pushActions(() => me.token), ...BL.acts, tab: d => { tab = d.t; $('#v').innerHTML = ''; scrollTo(0, 0); draw(); }, only: d => { only = d.id && d.id !== only ? d.id : null; draw(); }, by: d => { by = d.v; store.set('tm:by', by); draw(); },
+  ...pushActions(() => me.token), ...BL.acts, ...TK.acts, tab: d => { if (d.t === 'tables' && tab === 'tables') TK.leave(); tab = d.t; $('#v').innerHTML = ''; scrollTo(0, 0); draw(); }, only: d => { only = d.id && d.id !== only ? d.id : null; draw(); }, by: d => { by = d.v; store.set('tm:by', by); draw(); },
   browse: () => menu && panelBrowse(menu, 'stock'), fold, jump: d => toMenu('c-' + d.id), toitem: d => toMenu('i-' + d.id, true),
   all: async (d, b) => { const ids = bulk.filter(x => x.o).map(x => x.o.id); b.disabled = true; hold = true; try { for (const id of ids) await call('staff_order', { p_order: id, p_status: 'accepted' }); } finally { hold = false; if (S) paint(); } }, admin: () => location.href = '/admin', out: async (d, b) => { if (!b._s) { b._s = 1; return toast('Tap again to sign out'); } rpc('staff_logout', { p_tok: me.token }); out(); },
   to: async (d, b, e) => { if (slipped(b, e)) return; b.disabled = true; await call('staff_order', { p_order: +d.id, p_status: d.s, ...(d.u ? { p_reason: 'undo' } : {}) }); b.disabled = false; },
@@ -177,9 +185,9 @@ actions({
   nos: async d => { closeSheet(); await call('staff_item', { p_line: +d.id, p_status: 'cancelled' }); if (d.item) { await call('staff_stock', { p_ids: [+d.item], p_on: false }); toast('Removed and turned off'); } },
   reject: (d, b, e) => { const o = order(d.id); if (!o || slipped(b, e)) return; $('#alert').hidden = true; ringing = false; snooze.set('o' + d.id, Date.now() + 60000); sheet(`<h2 class="sheet-h">Cancel order ${o.n} for ${esc(o.table)}?</h2><div class="stack"><p>They'll see the reason on their phone.</p>${['Kitchen is too busy right now', 'Item not available', 'Ordered by mistake'].map(t => `<button class="btn wide line" data-a="rej" data-id="${o.id}" data-r="${t}">${t}</button>`).join('')}<button class="link" data-a="close">Keep the order</button></div>`, { cls: 'rj', close: () => setTimeout(alarm) }); },
   rej: async d => { closeSheet(); await call('staff_order', { p_order: +d.id, p_status: 'cancelled', p_reason: d.r }); },
-  pause: () => call('staff_pause', { p_on: !S.paused }), table: d => { const t = S.tables.find(x => x.key === d.id), k = t && t.s ? +t.s.bill.discount : 0; dm = k ? '₹' : store.get('tm:dm') === '%' ? '%' : '₹'; disc = k ? String(k) : ''; tableSheet(d.id); },
+  pause: () => call('staff_pause', { p_on: !S.paused }), table: d => { const t = S.tables.find(x => x.key === d.id); if (t && !t.s) return TK.open(t); const k = t && t.s ? +t.s.bill.discount : 0; dm = k ? '₹' : store.get('tm:dm') === '%' ? '%' : '₹'; disc = k ? String(k) : ''; tableSheet(d.id); },
   tbill: (d, b) => { const t = curT(); if (!t || !t.s) return closeSheet(); b.disabled = true; BL.open(t.s.id, off(t.s.bill)).then(() => b.disabled = false); }, split: () => { const t = curT(); if (!t || !t.s) return closeSheet(); const k = off(t.s.bill), b = t.s.bill; BL.split(t, Math.max(0, Math.round((b.sub - k) * (1 + b.tax_pct / 100))) - b.paid, k, t.pick); },
-  take: async d => { const w = window.open('', '_blank'), r = await call('staff_open_table', { p_table: +d.id, ...(d.ses ? { p_session: d.ses } : {}) }); if (!r) return w && w.close(); const u = `/?t=${r.table}#s=${r.token}`; w ? w.location = u : location.href = u; closeSheet(); load(); },
+  take: d => { const t = S.tables.find(x => d.ses ? x.s && x.s.id === d.ses : x.key === d.id); t ? TK.open(t) : closeSheet(); },
   pay: async (d, b) => { if (d.m === 'unpaid' && !b._s) { b._s = 1; b.textContent = 'Tap again to close without payment'; return; } const t = curT(); if (!t || !t.s) return closeSheet(); b.disabled = true; await closeTable(t, d.m, off(t.s.bill)); b.disabled = false; },
   mv: () => { const fr = S.tables.filter(t => !t.s && t.kind !== 'pickup'); sheet(`<h2 class="sheet-h">Move to which table?</h2><div class="stack">${fr.length ? fr.map(t => `<button class="btn wide line" data-a="mvto" data-id="${t.id}">${esc(t.label)}</button>`).join('') : '<p>No table is free right now.</p>'}</div>`, { cls: 'mv' }); },
   mvto: async d => { const s = curT().s, r = await call('staff_move', { p_session: s.id, p_table: +d.id }); if (r) { closeSheet(); toast('Table moved'); } },
