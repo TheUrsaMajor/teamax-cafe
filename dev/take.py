@@ -71,7 +71,7 @@ async def main():
     bad=[await rpc('staff_take',p_tok=t,**{**A,'p_lines':l,**x}) for t,l,x in[(g,L,{}),(tok,[],{}),(tok,[{'i':I('Kadak Chai'),'q':0}],{}),(tok,[{'i':I('Kadak Chai'),'q':21}],{}),(tok,[{'i':999999,'q':1}],{}),(tok,[{'i':I('Kadak Chai'),'q':1,'a':['Gold']}],{}),(tok,[{'i':I('Max Crunch Combo'),'v':'Veg','q':1}],{}),(tok,L,{'p_req':'x'}),(tok,L,{'p_table':9999}),(tok,{'a':1},{})]];ok(all(x.get('error') or 'auth' in str(x) for x in bad) and sql("select count(*) from orders where table_label='Table 7'")=='0','guests and wrong orders are refused')
     await rpc('staff_pause',p_tok=tok,p_on=True);ok((await rpc('staff_take',p_tok=tok,**{**A,'p_req':'paused-ok-1'},p_lines=L)).get('ok') is True,'staff can still order while guests are paused');await rpc('staff_pause',p_tok=tok,p_on=False)
     # report: one row per person
-    T=sql('select app.today()');await rpc('staff_take',p_tok=await k.evaluate("JSON.parse(localStorage.getItem('tm:staff')).token"),p_table=8,p_session=None,p_req='by-tablet-1',p_lines=L);r=await rpc('admin_report',p_tok=tok,p_kind='staff',p_from=T,p_to=T);N=[x['n'] for x in r['rows']];ok('TeaMax POS Tablet' in N and not any('(staff)' in n for n in N) and next(x for x in r['rows'] if x['n']=='Raja')['k']>=8,f'staff report counts orders taken under the real name {N}')
+    T=sql('select app.today()');rt=await rpc('staff_take',p_tok=await k.evaluate("JSON.parse(localStorage.getItem('tm:staff')).token"),p_table=8,p_session=None,p_req='by-tablet-1',p_lines=L);r=await rpc('admin_report',p_tok=tok,p_kind='staff',p_from=T,p_to=T);N=[x['n'] for x in r['rows']];ok(rt.get('ok') is True and 'TeaMax POS Tablet' in N and not any('(staff)' in n for n in N) and next(x for x in r['rows'] if x['n']=='Raja')['k']>=8,f'staff report counts orders taken under the real name {N}')
     sql("update orders set status='accepted' where status='new'")
     # printer: slip prints on the sending device only, once
     sql("update settings set data=data||'{\"paper_mm\":\"58\"}' where id=1");x=await page(1180,820,True);await signin(x,'Raja');y=await page(1180,820,True);await signin(y,'TeaMax POS Tablet')
@@ -93,6 +93,19 @@ async def main():
     sql("update orders set status='accepted' where status='new'")
     # an alert in the middle of an order
     await h.evaluate('1');j=await rpc('join_table',p_table=C('Table 3'),p_code=sql("select join_code from sessions where table_id=3 and status='open'"),p_lat=23.5316,p_lng=87.3464,p_acc=10);await rpc('cart_add',p_token=j['token'],p_item=I('Kadak Chai'));await rpc('place_order',p_token=j['token'],p_req='alert1');await expect(h.locator('#alert')).to_be_visible(timeout=6000);await h.locator('#alert [data-a=to]').first.click();await h.wait_for_timeout(500);ok(await h.locator('.opr').count()==1,'a guest order can be accepted in the middle, the draft stays')
+    # names longer than 12 letters, like the cafe's own tablet
+    for nm,tbl in (('TeaMax POS Tablet','TSL 2'),('Ujan Roy Sarkar','Table 7'),('Maximiliana Fernandes','TSL 1')):
+      sql("update orders set status='accepted' where status='new'");sql(f"insert into staff(name,secret_hash,role) select '{nm}',secret_hash,'waiter' from staff where name='Raja'")
+      was=int(sql(f"select count(*) from orders where table_label='{tbl}' and placed_by like '{nm[:12]}%'"));z=await page(1180,820);await signin(z,nm)
+      for k in (1,2):
+        if k==2: await z.click('.tabs [data-t=tables]');await z.wait_for_timeout(300)
+        await tb(z,tbl);await z.wait_for_timeout(400)
+        if await z.locator('[data-a=take]:visible').count(): await z.click('[data-a=take]:visible')
+        await z.wait_for_selector('.opx');await find(z,'kadak');await z.click('.opx');await z.click('[data-a=opsend]');await toast(z,'sent for '+tbl);await z.wait_for_timeout(900)
+      sid=sql("select session_id from orders order by id desc limit 1")
+      n12=nm[:12];got=(last('placed_by'),sql(f"select count(*) from guests where session_id='{sid}' and name like '{n12}%'"),sql(f"select count(*) from orders where session_id='{sid}' and placed_by like '{n12}%'"),sql("select who from activity where area='order' and what like 'placed%' order by id desc limit 1"))
+      ok(got==(nm[:14]+' (staff)','1',str(was+2),nm),'long name: '+nm+' sends two orders, one guest row, right name in the log '+str(got))
+      await z.close()
     await b.close()
   print('ERRORS',errs)
 asyncio.run(main())
