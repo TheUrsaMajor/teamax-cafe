@@ -1,0 +1,21 @@
+-- One full copy of the cafe's data, replaced every morning at 5 (fn/backup.ts writes the file to the private "backups" bucket).
+-- Left out on purpose: passwords, sign-ins, phone-alert keys and carts that were never sent.
+create table app.backup(id int primary key default 1 check(id=1),hook text not null default replace(gen_random_uuid()::text||gen_random_uuid()::text,'-',''),url text,at timestamptz,total int,bills int,bytes bigint,tried timestamptz,err text);
+insert into app.backup(id) values(1); alter table app.backup enable row level security; revoke all on app.backup from public;
+-- Children before parents, so a row's parent is always in the copy too.
+create function app.backup_tables() returns text[] language sql immutable set search_path='' as $$ select array['public.activity','public.bill_changes','public.feedback','public.requests','public.order_events','public.order_items','public.orders','public.guests','public.sessions','public.cash_log','public.day_close','public.day_counter','public.item_costs','public.items','public.categories','public.tables','public.staff','public.settings','app.bill_seq'] $$;
+create function app.backup_start() returns void language plpgsql security definer set search_path='' as $$ declare c app.backup; begin select * into c from app.backup where id=1; if c.url is null or to_regnamespace('net') is null then return; end if; update app.backup set tried=now(),err='no answer' where id=1;
+ execute 'select net.http_post(url=>$1,body=>$2,timeout_milliseconds=>120000)' using c.url,jsonb_build_object('hook',c.hook); end $$;
+-- For the backup sender only.
+create function public.backup_begin(p_hook text) returns jsonb language plpgsql security definer set search_path='' as $$ declare c app.backup; begin select * into c from app.backup where id=1; if p_hook is not null and p_hook<>c.hook then raise exception 'auth'; end if;
+ return jsonb_build_object('tables',app.backup_tables(),'bills',(select count(*) from public.sessions where bill_no is not null),'was',coalesce(c.bills,0)); end $$;
+create function public.backup_page(p_table text,p_off int,p_lim int) returns jsonb language plpgsql stable security definer set search_path='' as $$ declare j jsonb; k text; begin if not p_table=any(app.backup_tables()) then raise exception 'bad'; end if;
+ select string_agg(quote_ident(a.attname),',' order by a.attnum) into k from pg_catalog.pg_index i join pg_catalog.pg_attribute a on a.attrelid=i.indrelid and a.attnum=any(i.indkey) where i.indrelid=p_table::regclass and i.indisprimary;
+ execute format('select coalesce(jsonb_agg(to_jsonb(t)%s),''[]'') from (select * from %s order by %s offset $1 limit $2) t',case p_table when 'public.staff' then '-''secret_hash''-''fails''-''locked_until''' when 'public.settings' then '-''code_secret''-''setup_hash''' else '' end,p_table::regclass,k) into j using p_off,least(p_lim,5000); return j; end $$;
+create function public.backup_done(p_total int,p_bills int,p_bytes bigint,p_err text) returns jsonb language plpgsql security definer set search_path='' as $$ begin
+ if p_err is null then update app.backup set at=now(),tried=now(),total=p_total,bills=p_bills,bytes=p_bytes,err=null where id=1;
+ else update app.backup set tried=now(),err=left(p_err,200) where id=1; perform app.log('settings','the daily backup did not work: '||left(p_err,200),p_flag=>true,p_kind=>'system',p_who=>'System'); end if; return '{"ok":true}'; end $$;
+create function public.admin_backup(p_tok text) returns jsonb language plpgsql stable security definer set search_path='' as $$ declare c app.backup; begin perform app.staff(p_tok,true); select * into c from app.backup where id=1;
+ return jsonb_build_object('at',c.at,'total',c.total,'bills',c.bills,'bytes',c.bytes,'err',c.err,'on',c.url is not null,'old',c.url is not null and coalesce(c.at<now()-interval '30 hours',true)); end $$;
+do $$ declare f record; begin for f in select p.oid::regprocedure::text s,p.proname from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in('backup_begin','backup_page','backup_done','admin_backup') loop
+ execute 'revoke all on function '||f.s||' from public,anon,authenticated'; execute 'grant execute on function '||f.s||' to service_role'; if f.proname='admin_backup' then execute 'grant execute on function '||f.s||' to anon'; end if; end loop; end $$;

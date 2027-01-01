@@ -1,4 +1,4 @@
-import { $, $$, esc, inr, store, sleep, rpc, live, toast, clock, ago, ic, dot, sheet, closeSheet, sheetCls, LABEL, actions, extras, payLink, qrSvg, siren } from './common.js';
+import { $, $$, esc, inr, store, sleep, rpc, live, toast, updated, clock, ago, ic, dot, sheet, closeSheet, sheetCls, LABEL, actions, extras, payLink, qrSvg, siren } from './common.js';
 import { billing, printSlip } from './bill.js';
 import { card, conf, BAD } from './printer.js';
 import { pushBox, pushSync, pushActions } from './push.js';
@@ -27,7 +27,7 @@ async function pull() {
 }
 // Several tables can change at the same moment, so: never go back to an older answer, never redraw under a finger, never let a moved button take the tap.
 let press = 0, dirty = false, hold = false, only = null, by = store.get('tm:by') || 'stage', moved = 0, was = [];
-function apply(r) { if (S && new Date(r.now) < new Date(S.now)) return load(); r.tables = r.tables.map(t => ({ ...t, key: String(t.id) })).concat((r.pickups || []).map(t => ({ ...t, key: t.s.id, pick: true }))); const was = S; S = r; skew = new Date(r.now) - Date.now(); paint(); if (was) auto(was); }
+function apply(r) { if (S && new Date(r.now) < new Date(S.now)) return load(); r.tables = r.tables.map(t => ({ ...t, key: String(t.id) })).concat((r.pickups || []).map(t => ({ ...t, key: t.s.id, pick: true }))); const was = S; S = r; net.set([r.rt, 'menu']); skew = new Date(r.now) - Date.now(); paint(); if (was) auto(was); }
 async function kot(o) { const ok = await printSlip(o, S.mm), c = conf(); if (!ok) return toast(`${o.table}, order ${o.n} did not print. ${BAD}`, true); if (c) toast(`Kitchen slip printed, ${o.table}`); await raw('staff_kot', { p_order: o.id }); load(); }
 // Kitchen slips that print by themselves once an order is accepted, on whichever device that happens, or when another device's printer failed. Only devices with a printer and the switch on do this.
 const slipped1 = new Set();
@@ -40,7 +40,7 @@ const spots = () => $$('#v [data-a=to],#v [data-a=did],#v [data-a=got],#v [data-
 function swap(el, html) { if (el._h === html && el.innerHTML) return; was = spots(); el._h = html; el.innerHTML = html; moved = Date.now(); }
 // True when the button under the finger was a different one a moment ago.
 const slipped = (b, e) => { if (!e || !e.clientX || Date.now() - moved > 400) return false; const o = was.find(x => e.clientX >= x.r.left && e.clientX <= x.r.right && e.clientY >= x.r.top && e.clientY <= x.r.bottom); return !!o && o.k !== b.dataset.a + b.dataset.id; };
-function start(r) { me = r; frame(); pushSync(me.token); net.set(['staff', 'menu']); net.start0 ? 0 : (net.start0 = 1, net.start()); pull(); }
+function start(r) { me = r; frame(); pushSync(me.token); net.set(['menu']); net.start0 ? 0 : (net.start0 = 1, net.start()); pull(); }
 
 function frame() {
   $('#app').innerHTML = `<div class="bar"><h1>TeaMax</h1><nav class="tabs"></nav><button class="sq" data-a="out" aria-label="Sign out">${ic('out')}</button></div><div id="strip"></div><div class="wrap" id="v"></div>`;
@@ -201,4 +201,4 @@ function gate() { // browsers only allow sound after a tap
   $('#app').innerHTML = `<div class="login">${logo}<div class="box stack"><h2 class="sheet-h">Hello ${esc(me.name)}</h2><p>Keep this screen open and the volume up. New orders and table calls will ring here.</p><button class="btn wide go" id="go">Start taking orders</button></div></div>`;
   $('#go').onclick = () => { unlock(); try { window.Notification && Notification.permission === 'default' && Notification.requestPermission(); } catch (e) {} start(me); };
 }
-me && me.token ? gate() : login(false, r => { unlock(); start(r); });
+updated('staff'); me && me.token ? gate() : login(false, r => { unlock(); start(r); });

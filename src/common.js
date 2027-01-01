@@ -38,6 +38,10 @@ export async function upload(token, blob) {
   } catch (e) { return { error: 'net' }; }
 }
 
+export async function backup(token, what) {
+  try { const r = await fetch(`${HOST}/functions/v1/backup`, { method: 'POST', headers: { apikey: KEY, 'x-staff-token': token, 'Content-Type': 'application/json' }, body: JSON.stringify({ do: what }) }); return await r.json(); } catch (e) { return { error: 'net' }; }
+}
+
 // Tiny realtime client. Messages only say "something changed"; the data is always fetched through rpc().
 export function live(onMsg) {
   let ws, ref = 0, beat, wait = 1000, topics = new Set(), up = false, pending = null;
@@ -75,6 +79,13 @@ const P = {
 };
 export const ic = n => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${P[n]}"/></svg>`;
 export const dot = d => d ? `<i class="diet ${d}" role="img" aria-label="${{ veg: 'Vegetarian', egg: 'Contains egg', nonveg: 'Non-vegetarian' }[d]}"></i>` : '';
+
+// These screens stay open for days. When a newer version is published, a line at the top offers it. Nothing reloads by itself.
+export function updated(name) {
+  const mine = ($(`script[src^="/${name}.js"]`) || { getAttribute() {} }).getAttribute('src'); let at = Date.now();
+  const look = async () => { if (!mine || $('#upd') || document.hidden || Date.now() - at < 300000) return; at = Date.now(); try { const r = await fetch('/' + name, { cache: 'no-store' }), t = r.ok ? await r.text() : ''; if (!t.includes(`src="/${name}.js`) || t.includes(`src="${mine}"`)) return; const b = document.createElement('button'); b.id = 'upd'; b.textContent = 'TeaMax has been updated. Tap here to refresh.'; b.onclick = () => location.reload(); document.body.prepend(b); } catch (e) {} };
+  setInterval(look, 60000); document.addEventListener('visibilitychange', look);
+}
 
 // Bottom sheet shared by every screen.
 let sheetEl, onClose;

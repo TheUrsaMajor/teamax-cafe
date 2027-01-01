@@ -1,14 +1,13 @@
 import { $, $$, esc, inr, img, store, sleep, rpc, live, toast, clock, ic, dot, sheet, closeSheet, isOpen, sheetCls, qrSvg, LABEL, actions, lite, extras, upi, payLink } from './common.js';
 import { browse, fold, imgCls } from './browse.js';
 
-const qs = new URLSearchParams(location.search), hash = new URLSearchParams(location.hash.slice(1));
+const qs = new URLSearchParams(location.search);
 const TABLE = (qs.get('t') || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 let invited = (qs.get('c') || '').replace(/\D/g, '').slice(0, 4);
 const TK = 'tm:' + TABLE;
 let M = store.get('tm:menu'), st = null, tok = null, info = null;
 let vegOnly = false, query = '', pend = 0, muts = 0, chain = Promise.resolve(), pos = null, pick = null, orderNote = '', reqId = null, after = null, sending = false, stars = 0;
 
-if (hash.get('s')) { store.set(TK, hash.get('s')); history.replaceState(null, '', location.pathname + location.search); }
 if (TABLE) tok = store.get(TK);
 const item = id => M && M.items.find(i => i.id === id);
 // Combos can have "pick one" choices. What was picked is kept with the option, like "Veg, Chips".
@@ -30,7 +29,7 @@ const on = v => v === true || v === 'true';
 async function loadMenu() {
   const r = await rpc('get_menu', {}, 3);
   if (r.error || !r.items) { if (!M) $('#list').innerHTML = `<div class="wait"><p>The menu didn't load. Check your internet and try again.</p><p style="margin-top:16px"><button class="btn" data-a="reload">Try again</button></p></div>`; return; }
-  const changed = !M || M.v !== r.v || !$('.cat'); M = r; store.set('tm:menu', r); if (changed) drawMenu(); drawTop();
+  const changed = !M || M.v !== r.v || !$('.cat'); M = r; store.set('tm:menu', r); if (changed) { drawMenu(); if (st && !st.closed && sheetCls() === 'cart') drawCart(); else if (st && !st.closed && sheetCls() === 'orders') drawOrders(); } drawTop();
 }
 const step = (i, big) => {
   const ls = st ? st.cart.filter(c => c.item === i.id && c.g === st.me) : [], n = ls.reduce((a, c) => a + c.q, 0);
@@ -111,7 +110,9 @@ function drawTop() {
 const cartTotal = () => st.cart.reduce((a, c) => a + c.q * priceOf(item(c.item), c.v, c.a), 0);
 
 // ---------- live state ----------
-const net = live((topic, ev) => { if (topic === 'menu') { loadMenu(); if (tok) soon(); } else if (tok) soon(); });
+// Every phone hears about a menu change at once, so each waits a moment of its own, and never loads it more than once in 2.5 seconds.
+let menuT = 0, menuAt = 0; const menuSoon = () => { if (menuT) return; menuT = setTimeout(() => { menuT = 0; menuAt = Date.now(); loadMenu(); }, Math.max(Math.random() * 600, menuAt + 2500 - Date.now())); };
+const net = live((topic, ev) => { if (topic === 'menu') { menuSoon(); if (tok) soon(); } else if (tok) soon(); });
 let soonT; const soon = () => { clearTimeout(soonT); soonT = setTimeout(refresh, 120); };
 async function refresh() {
   if (!tok || pend) return; const k = muts, r = await rpc('guest_state', { p_token: tok }, 1);
@@ -152,7 +153,7 @@ function add(id, v = '', q = 1, note = '', a = []) {
 function setQty(l, q) {
   const { g, item: id, v, note, a } = l; mutate(() => { l.q = q; if (q < 1) st.cart = st.cart.filter(c => c !== l); }, () => { const real = String(l.id).startsWith('tmp') ? last && line(last, id, v, note, a, g) : l; return real ? rpc('cart_qty', { p_token: tok, p_line: real.id, p_qty: q }, 2) : null; });
 }
-const MSG = { net: 'No connection. Check your internet and try again.', sold_out: 'That just sold out.', paused: 'The kitchen has paused new orders for a few minutes.', shut: "We're closed right now, so the order wasn't sent.", too_many: 'Too many at once. Give us a minute, or wave to our staff.', closed: 'This table has been closed.', too_late: 'The kitchen has already started on it. Please talk to our staff.', empty: 'Nothing to send yet.', cart_full: 'The cart is full. Send this order first.', bad_variant: 'That option is no longer available.' };
+const MSG = { net: 'No connection. Check your internet and try again.', sold_out: 'That just sold out.', paused: 'The kitchen has paused new orders for a few minutes.', shut: "We're closed right now, so the order wasn't sent.", slow_down: 'That was a lot at once. Wait a minute and try again.', too_many: 'Too many at once. Give us a minute, or wave to our staff.', closed: 'This table has been closed.', too_late: 'The kitchen has already started on it. Please talk to our staff.', empty: 'Nothing to send yet.', cart_full: 'The cart is full. Send this order first.', bad_variant: 'That option is no longer available.' };
 function fail(r) {
   if (r.error === 'no_guest') return leave(); if (r.error === 'closed') return refresh();
   if (r.error === 'geo_again') { after = after || 'cart'; return askPlace('again'); }
