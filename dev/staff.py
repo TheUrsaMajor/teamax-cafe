@@ -50,7 +50,7 @@ async def main():
     await order('Table 2',1);await order('Table 6',1,3);nn=int(sql("select count(*) from orders where status='new'"));await expect(t.locator('.qc1:not(.req)')).to_have_count(nn);await t.click('[data-a=all]');await t.wait_for_timeout(1200);ok(sql("select count(*) from orders where status='new'")=='0',f'accept all took {nn} orders')
     if await t.locator('#alert:not([hidden])').count(): await t.click('#alert [data-a=later]')
     if await m.locator('#alert:not([hidden])').count(): await m.click('#alert [data-a=later]')
-    ok(await m.evaluate("(()=>{const t=document.querySelector('.tabs');return t.scrollWidth<=t.clientWidth})()"),'all three tabs fit on a phone')
+    ok(await m.evaluate("(()=>{const t=document.querySelector('.tabs');return t.scrollWidth<=t.clientWidth})()"),'all four tabs fit on a phone')
     # board
     ok(await match(t,'#v','.tick'),'board holds every order with the right table and items');ok(await t.locator('.tc').count()==7,'table row lists all 6 tables');await t.screenshot(path=S+'s3.png');await m.screenshot(path=S+'s4.png')
     ok(await t.locator('.tick:has(h3:text-is("Table 1"))').count()==2 and 'Also open' in await t.locator('.tick:has(h3:text-is("Table 1"))').first.inner_text(),'two orders from one table point to each other')
