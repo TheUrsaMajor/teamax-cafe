@@ -103,9 +103,9 @@ export function payLink(c, amount, note) {
   const q = upi(c); if (!q || !(amount > 0)) return ''; const e = encodeURIComponent;
   return `upi://pay?pa=${q.pa}&pn=${e(c.upi_name || c.name || 'Cafe')}${/^\d{4}$/.test(q.mc || '') ? '&mc=' + q.mc : ''}${/^[\w-]{1,35}$/.test(q.tr || '') ? '&tr=' + q.tr : ''}&am=${Number(amount).toFixed(2)}&cu=INR&tn=${e(`TeaMax ${note}`.replace(/[^\w ]/g, '').slice(0, 40))}`;
 }
-export function qrSvg(text) {
+export function qrSvg(text, level = 'M') {
   return new Promise((ok, no) => {
-    const go = () => { const q = window.qrcode(0, 'M'); q.addData(text); q.make(); const n = q.getModuleCount(); let d = ''; for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) d += `M${c} ${r}h1v1h-1z`; ok(`<svg class="qr" viewBox="-2 -2 ${n + 4} ${n + 4}" shape-rendering="crispEdges" role="img" aria-label="QR code"><path fill="#fff" d="M-2-2h${n + 4}v${n + 4}h-${n + 4}z"/><path d="${d}"/></svg>`); };
+    const go = () => { const q = window.qrcode(0, level); q.addData(text); q.make(); const n = q.getModuleCount(); let d = ''; for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) d += `M${c} ${r}h1v1h-1z`; ok(`<svg class="qr" viewBox="-2 -2 ${n + 4} ${n + 4}" shape-rendering="crispEdges" role="img" aria-label="QR code"><path fill="#fff" d="M-2-2h${n + 4}v${n + 4}h-${n + 4}z"/><path d="${d}"/></svg>`); };
     if (window.qrcode) return go(); const s = document.createElement('script'); s.src = '/qr.js'; s.onload = go; s.onerror = no; document.head.appendChild(s);
   });
 }

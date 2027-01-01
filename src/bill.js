@@ -44,7 +44,7 @@ const payLine = () => { const g = gap(), e = $('#pyl'); if (e) { e.textContent =
 export function billing(ctx) {
   let cur = null, disc = null;
   const load = async (id, d) => { const r = await ctx.call('staff_bill', { p_session: id, ...(d == null ? {} : { p_discount: d }) }); return r && r.cafe ? r : null; };
-  async function qrOf(b) { const due = b.open ? +b.bill.due : b.method === 'void' ? 0 : b.bill.total - b.pays.reduce((a, p) => a + +p.a, 0), l = due > 0 && payLink(b.cafe, due, b.label); if (!l) return ''; try { return await qrSvg(l); } catch (e) { return ''; } }
+  async function qrOf(b) { const due = b.open ? +b.bill.due : b.method === 'void' ? 0 : b.bill.total - b.pays.reduce((a, p) => a + +p.a, 0), l = due > 0 && payLink(b.cafe, due, b.label); if (!l) return ''; try { return await qrSvg(l, 'L'); } catch (e) { return ''; } }
   const KIND = { fix: 'Corrected', void: 'Cancelled', reopen: 'Table opened again' };
   async function open(id, d) { const b = await load(id, d); if (b) { cur = b; await show(); } }
   async function show() {

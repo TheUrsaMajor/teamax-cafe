@@ -19,7 +19,7 @@ def decode(d,f=None):
         a=d[i:i+2]
         if a==[27,64]: i+=2
         elif a==[27,97]: i+=3
-        elif a==[27,74]: rows+=[None]*d[i+2]; i+=3
+        elif a==[27,74]: bad='feed command, some printers ignore it';break
         elif a==[27,100]: i+=3
         elif a==[29,86]: i+=4
         elif d[i:i+4]==[29,118,48,0]:
@@ -40,7 +40,7 @@ async def main():
         c=await b.new_context(viewport={'width':1180,'height':900},**({'user_agent':ua} if ua else {}));await c.add_init_script(FAKE if fake else "Object.defineProperty(Navigator.prototype,'serial',{get:undefined});delete Navigator.prototype.serial;Object.defineProperty(Navigator.prototype,'bluetooth',{get:undefined});delete Navigator.prototype.bluetooth");g=await c.new_page();g.on('pageerror',lambda e:(print('ERR',e),errs.append(str(e))));return g
     ad=await page();await ad.goto(U+'/admin');await ad.fill('[name=c]','LOCAL-TEST');await ad.fill('[name=n]','Owner');await ad.fill('[name=p]','test-pass-1');await ad.click('form button');await ad.wait_for_selector('.kp')
     rpc=lambda f,**a:ad.evaluate("async([f,a])=>(await (await fetch('/rest/v1/rpc/'+f,{method:'POST',body:JSON.stringify(a)})).json())",[f,a]);tok=await ad.evaluate("JSON.parse(localStorage.getItem('tm:staff')).token")
-    await rpc('admin_settings',p_tok=tok,p_new={'fssai':'22345678901234','paper_mm':'58','upi_id':'teamax@upi','upi_name':'TeaMax Cafe'})
+    await rpc('admin_settings',p_tok=tok,p_new={'fssai':'22345678901234','paper_mm':'58','upi_id':'upi://pay?pa=Vyapar.100000000001@testbank&pn=Default&mc=8999&tr=STQU100000000001&cu=INR','upi_name':'TeaMax Cafe'})
     I=lambda n:int(sql(f"select id from items where name='{n}'"));k=[0]
     async def order(l):
         t=(await rpc('join_table',p_table=sql(f"select code from tables where label='{l}'"),p_lat=23.5316,p_lng=87.3464,p_acc=10))['token']
@@ -59,7 +59,10 @@ async def main():
     await mode('cancel');await w.click('[data-a=pset]');await w.wait_for_timeout(300);ok('No printer chosen' in await w.inner_text('#toast') and 'Connect printer' in await w.inner_text('.prn'),'closing the list changes nothing')
     await mode('first');await w.click('[data-a=pset]');await expect(w.locator('.prn')).to_contain_text('is set up',timeout=8000);W,H,bad,im=decode(await st('data'),S+'p0.png');ok(W==384 and bad is None and H>150,f'connects even if the printer misses the first try, test page {W}x{H}');await w.screenshot(path=S+'p4.png')
     # bill
-    await mode('ok');await tab('tables');await w.locator('.tb:has(h3:text-is("Table 1"))').click();await w.click('[data-a=tbill]');await w.click('[data-a=bprint]');await expect(w.locator('#toast')).to_contain_text('Sent to the printer',timeout=8000);d=await st('data');W,H,bad,im=decode(d,S+'p1.png');ok(W==384 and bad is None and H>700,f'bill prints in one tap: {W}x{H} dots, {len(d)//1024} KB');ok(await st('prints')==1 and await st('asked')==2,'no print window and no question');bb=im.convert('L').point(lambda x:255-x).getbbox();ok(bb[0]<=4 and bb[2]>=380,f'uses the full width {bb}')
+    await mode('ok');await tab('tables');await w.locator('.tb:has(h3:text-is("Table 1"))').click();await w.click('[data-a=tbill]');await w.click('[data-a=bprint]');await expect(w.locator('#toast')).to_contain_text('Sent to the printer',timeout=8000);d=await st('data');W,H,bad,im=decode(d,S+'p1.png');ok(W==384 and bad is None and H>700,f'bill prints in one tap: {W}x{H} dots, {len(d)//1024} KB');import cv2,numpy as np,zxingcpp
+    def scan(im,blur=0):
+        a=np.array(im.convert('L'));a=cv2.copyMakeBorder(a,30,30,30,30,cv2.BORDER_CONSTANT,value=255);a=cv2.GaussianBlur(a,(0,0),blur) if blur else a;r=zxingcpp.read_barcodes(a);return r[0].text if r else ''
+    ok('am=444.00' in scan(im) and 'am=444.00' in scan(im,2.2),'the payment QR on paper scans, also when blurred');ok(await st('prints')==1 and await st('asked')==2,'no print window and no question');bb=im.convert('L').point(lambda x:255-x).getbbox();ok(bb[0]<=4 and bb[2]>=380,f'uses the full width {bb}')
     n=sql("select prints from sessions");await w.wait_for_timeout(15500);await mode('off');await w.click('[data-a=bprint]');await expect(w.locator('#toast')).to_contain_text("isn't answering",timeout=8000);ok(sql("select prints from sessions")==n,'printer off: clear message, not counted as printed')
     await mode('ok') ;await w.click('#sheet [data-a=close]')
     # kitchen slip

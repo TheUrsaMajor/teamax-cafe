@@ -26,20 +26,18 @@ async function picture(html, mm) {
         if (st === 'dashed') for (let i = 0; i < (w || h); i += 5) g.fillRect(X + (w ? i : 0), Y + (h ? i : 0), w ? Math.min(3, w - i) : d, h ? Math.min(3, h - i) : d); else g.fillRect(X, Y, w || d, h || d);
       }
     }
-    for (const v of el.querySelectorAll('svg')) { const b = v.getBoundingClientRect(), c = v.cloneNode(true); if (!b.width) continue; c.setAttribute('xmlns', 'http://www.w3.org/2000/svg'); c.setAttribute('width', b.width * k); c.setAttribute('height', b.height * k); c.setAttribute('style', 'color:#000'); const i = new Image(); i.src = 'data:image/svg+xml,' + encodeURIComponent(c.outerHTML); await i.decode(); g.imageSmoothingEnabled = false; g.drawImage(i, b.left, b.top, b.width, b.height); }
+    // The QR is drawn in whole dots, so every square is the same size and it scans easily.
+    for (const v of el.querySelectorAll('svg.qr')) { const b = v.getBoundingClientRect(), n = v.viewBox.baseVal.width, c = Math.floor(b.width * k / n), i = new Image(); i.src = 'data:image/svg+xml,' + encodeURIComponent(v.outerHTML.replace('<svg', `<svg xmlns="http://www.w3.org/2000/svg" width="${n * c}" height="${n * c}"`)); await i.decode(); g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(i, Math.round((dots - n * c) / 2), Math.round((b.top - o.top) * k + (b.height * k - n * c) / 2)); g.restore(); }
+    for (const v of el.querySelectorAll('svg:not(.qr)')) { const b = v.getBoundingClientRect(), c = v.cloneNode(true); if (!b.width) continue; c.setAttribute('xmlns', 'http://www.w3.org/2000/svg'); c.setAttribute('width', b.width * k); c.setAttribute('height', b.height * k); c.setAttribute('style', 'color:#000'); const i = new Image(); i.src = 'data:image/svg+xml,' + encodeURIComponent(c.outerHTML); await i.decode(); g.imageSmoothingEnabled = false; g.drawImage(i, b.left, b.top, b.width, b.height); }
     return cv;
   } finally { box.remove(); }
 }
-// Dots for ESC/POS printers. Empty stretches are sent as paper feed, which is quicker.
+// Dots for ESC/POS printers. Empty space is sent as white dots: some small printers ignore the command to feed paper, which squeezes the lines together.
 function bytes(cv, mm) {
-  const W = cv.width, H = cv.height, n = W / 8, p = cv.getContext('2d').getImageData(0, 0, W, H).data, out = [0x1b, 0x40, 0x1b, 0x61, 0]; let gap = 0, band = [];
-  const flush = () => { if (!band.length) return; out.push(0x1d, 0x76, 0x30, 0, n & 255, n >> 8, band.length & 255, band.length >> 8); for (const r of band) for (const x of r) out.push(x); band = []; };
-  const feed = () => { while (gap > 0) { const x = Math.min(gap, 200); out.push(0x1b, 0x4a, x); gap -= x; } };
-  for (let y = 0; y < H; y++) {
-    const r = new Uint8Array(n); let any = false; for (let x = 0; x < W; x++) { const i = (y * W + x) * 4; if (p[i] * .3 + p[i + 1] * .59 + p[i + 2] * .11 < 150) { r[x >> 3] |= 128 >> (x & 7); any = true; } }
-    if (any) { if (gap > 7) { flush(); feed(); } else while (gap > 0) { band.push(new Uint8Array(n)); gap--; } gap = 0; band.push(r); if (band.length >= 64) flush(); } else gap++;
-  }
-  flush(); out.push(0x1b, 0x64, 4); if (+mm !== 58) out.push(0x1d, 0x56, 66, 0); return new Uint8Array(out);
+  const W = cv.width, H = cv.height, n = W / 8, p = cv.getContext('2d').getImageData(0, 0, W, H).data, end = 40, out = [0x1b, 0x40, 0x1b, 0x61, 0];
+  for (let y0 = 0; y0 < H + end; y0 += 64) { const h = Math.min(64, H + end - y0); out.push(0x1d, 0x76, 0x30, 0, n & 255, n >> 8, h, 0);
+    for (let y = y0; y < y0 + h; y++) { const r = new Uint8Array(n); if (y < H) for (let x = 0; x < W; x++) { const i = (y * W + x) * 4; if (p[i] * .3 + p[i + 1] * .59 + p[i + 2] * .11 < 150) r[x >> 3] |= 128 >> (x & 7); } for (const x of r) out.push(x); } }
+  out.push(0x1b, 0x64, 3); if (+mm !== 58) out.push(0x1d, 0x56, 66, 0); return new Uint8Array(out);
 }
 
 // ---------- the connection ----------
