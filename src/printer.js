@@ -1,8 +1,11 @@
-// One-tap printing: Chrome talks to a paired Bluetooth receipt printer itself (Web Serial), with no print window and no extra app.
+// One-tap printing: Chrome talks to a paired Bluetooth receipt printer itself (Web Serial, or Web Bluetooth for low energy printers), with no print window and no extra app.
 // The bill is laid out by the browser, drawn as a picture, and sent as dots. So it looks the same on every printer, and the rupee sign always works.
 import { $$, store, toast } from './common.js';
 const KEY = 'tm:printer', wide = mm => +mm === 58 ? 384 : 576;
-export const can = () => 'serial' in navigator;
+const ser = () => 'serial' in navigator, ble = () => 'bluetooth' in navigator;
+// RawBT is an Android app that holds the printer for us. Tablets often pretend to be a desktop, so touch on Linux counts too.
+const raw = () => /Android/.test(navigator.userAgent) || (navigator.maxTouchPoints > 0 && /Linux/.test(navigator.userAgent));
+export const can = () => ser() || ble() || raw();
 export const conf = () => can() && store.get(KEY) || null;
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const limit = (p, ms) => Promise.race([p, wait(ms).then(() => { throw new Error('slow'); })]);
@@ -40,31 +43,52 @@ function bytes(cv, mm) {
 }
 
 // ---------- the connection ----------
-let port = null, idle = 0, line = Promise.resolve();
-async function drop() { clearTimeout(idle); const p = port; port = null; if (p) try { await limit(p.close(), 3000); } catch (e) {} }
-async function link() {
-  clearTimeout(idle); if (port && port.writable) return port; await drop();
+// Two kinds: ordinary Bluetooth (kind 'bt', a serial port) and low energy (kind 'le'). Both end up as {alive, write, close}.
+let con = null, idle = 0, line = Promise.resolve(), le = null;
+async function drop() { clearTimeout(idle); const c = con; con = null; if (c) try { await limit(c.close(), 3000); } catch (e) {} }
+const forget = async but => { if (ser()) for (const o of await navigator.serial.getPorts()) if (o !== but && o.forget) try { await o.forget(); } catch (e) {} };
+async function openBt() {
   const l = await navigator.serial.getPorts(), p = l[l.length - 1] || await navigator.serial.requestPort(); // asks again only if Chrome forgot the printer
   for (let i = 0; ; i++) try { await limit(p.open({ baudRate: 9600, bufferSize: 4096 }), 9000); break; } catch (e) { if (p.writable) break; if (i) throw e; await wait(700); } // small printers often miss the first try
-  return port = p;
+  return { alive: () => !!p.writable, close: () => p.close(), write: async b => { const w = p.writable.getWriter(); try { for (let i = 0; i < b.length; i += 1024) await limit(w.write(b.subarray(i, i + 1024)), 9000); } catch (e) { w.abort().catch(() => {}); throw e; } finally { try { w.releaseLock(); } catch (e) {} } } };
 }
-async function send(b) {
-  const w = port.writable.getWriter(); try { for (let i = 0; i < b.length; i += 1024) await limit(w.write(b.subarray(i, i + 1024)), 9000); } catch (e) { w.abort().catch(() => {}); throw e; } finally { try { w.releaseLock(); } catch (e) {} }
-  idle = setTimeout(() => queue(drop), 15000); // then let other devices use it
+// The services receipt printers use to take data, and the part of each that is written to.
+const U = x => `0000${x}-0000-1000-8000-00805f9b34fb`, SV = [U('18f0'), U('ff00'), U('ffe0'), U('fff0'), U('ae30'), U('ae00'), U('fee7'), 'e7810a71-73ae-499d-8c15-faa9aef0c3f2', '49535343-fe7d-4ae5-8fa9-9fafd205e455', '6e400001-b5a3-f393-e0a9-e50e24dcca9e'];
+const CH = [U('2af1'), U('ff02'), U('ffe1'), U('fff2'), U('ae01'), 'bef8d6c9-9c21-4c9e-b632-bd58c1009f9f', '49535343-8841-43f4-a8d4-ecbe34729bb3', '6e400002-b5a3-f393-e0a9-e50e24dcca9e'];
+const pickLe = async () => le = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: SV });
+async function openLe() {
+  if (!le && navigator.bluetooth.getDevices) { const want = (conf() || {}).id; le = (await navigator.bluetooth.getDevices().catch(() => [])).find(d => d.id === want) || null; }
+  if (!le) await pickLe(); let g; for (let i = 0; ; i++) try { g = await limit(le.gatt.connect(), 12000); break; } catch (e) { if (i) throw e; await wait(700); }
+  const all = []; for (const v of await limit(g.getPrimaryServices(), 9000)) for (const c of await v.getCharacteristics()) if (c.properties.write || c.properties.writeWithoutResponse) all.push(c);
+  const c = all.find(c => CH.includes(c.uuid)) || all[0]; if (!c) { g.disconnect(); const e = new Error('kind'); e.kind = 1; throw e; }
+  return { alive: () => le && le.gatt.connected, close: async () => g.disconnect(), write: async b => { for (let i = 0; i < b.length; i += 180) { const x = b.slice(i, i + 180); if (c.properties.write) await limit(c.writeValueWithResponse(x), 9000); else { await limit(c.writeValueWithoutResponse(x), 9000); await wait(18); } } } };
 }
+let kind = null;
+async function link() { clearTimeout(idle); if (con && con.alive()) return; await drop(); con = await ((kind || (conf() || {}).kind) === 'le' ? openLe() : openBt()); }
+async function send(b) { await con.write(b); idle = setTimeout(() => queue(drop), 15000); } // then let other devices use it
 const queue = f => { const r = line.then(f); line = r.catch(() => {}); return r; };
 export const BAD = "The printer isn't answering. Check that it's on, has paper and is near, and that no other app or device is using it.";
 // make() gives the slip once the printer has answered, so a printer that is off never uses up a bill number. It may give null to stop.
-export const send1 = (make, mm) => queue(async () => { try { await link(); const h = await make(); if (!h) return null; await send(bytes(await picture(h, mm), mm)); return true; } catch (e) { await drop(); return false; } });
+// Hands the dots to RawBT, which prints them without a print window. Chrome offers the Play Store when the app is missing.
+function rawbt(b) { let t = ''; for (let i = 0; i < b.length; i += 8192) t += String.fromCharCode(...b.subarray(i, i + 8192)); const a = document.createElement('a'); a.href = `intent:base64,${btoa(t)}#Intent;scheme=rawbt;package=ru.a402d.rawbtprinter;end;`; document.body.appendChild(a); a.click(); a.remove(); }
+let why = '';
+export const send1 = (make, mm) => queue(async () => { try { if ((kind || (conf() || {}).kind) === 'rb') { const h = await make(); if (!h) return null; rawbt(bytes(await picture(h, mm), mm)); return true; } await link(); const h = await make(); if (!h) return null; await send(bytes(await picture(h, mm), mm)); return true; } catch (e) { why = e && e.kind ? "That device isn't a printer this page can use. Pick another one from the list." : ''; await drop(); return false; } });
 
 // ---------- setting it up ----------
-export const card = () => { const c = conf(), and = /Android/.test(navigator.userAgent); return !can() ? and ? '<div class="prn"><p><b>One-tap printing</b><br>Update Chrome and open this page in Chrome to print straight to your Bluetooth printer.</p></div>' : '' : c ? `<div class="prn"><p><b>Bluetooth printer is set up</b><br>Bills and kitchen slips print in one tap on this device.</p><label class="ck"><input type="checkbox" data-a="pauto" ${c.auto ? 'checked' : ''}> Print the kitchen slip by itself when an order is accepted</label><div class="prb"><button class="btn sm line" data-a="ptest">Test print</button><button class="link" data-a="poff">Remove printer</button></div></div>` : '<div class="prn"><p><b>One-tap printing</b><br>Pair the printer in this device\'s Bluetooth settings first. "Paired" is enough, it doesn\'t need to say connected.</p><div class="prb"><button class="btn sm" data-a="pset">Connect printer</button></div></div>'; };
+export const card = () => {
+  const c = conf(), two = ser() || ble(); if (!can()) return '';
+  if (c) return `<div class="prn"><p><b>${c.kind === 'rb' ? 'Printing through RawBT' : 'Bluetooth printer is set up'}</b><br>Bills and kitchen slips print in one tap on this device.${c.kind === 'le' ? ' After this page is opened again, Chrome may ask you to pick the printer once.' : ''}</p>${c.kind === 'rb' ? '' : `<label class="ck"><input type="checkbox" data-a="pauto" ${c.auto ? 'checked' : ''}> Print the kitchen slip by itself when an order is accepted</label>`}<div class="prb"><button class="btn sm line" data-a="ptest">Test print</button><button class="link" data-a="poff">Remove printer</button></div></div>`;
+  return `<div class="prn"><p><b>One-tap printing</b><br>Turn the printer on and pair it in this device's Bluetooth settings. "Paired" is enough, it doesn't need to say connected.</p><div class="prb">${ser() ? '<button class="btn sm" data-a="pset">Connect printer</button>' : ''}${ble() ? `<button class="btn sm ${ser() ? 'line' : ''}" data-a="pfind">Search nearby</button>` : ''}${raw() ? `<button class="btn sm ${two ? 'line' : ''}" data-a="praw">Use the RawBT app</button>` : ''}</div><p class="muted" style="margin-top:12px">${[ser() && ble() ? 'Printer not in the list? Tap Search nearby.' : '', raw() ? 'If RawBT already finds your printer, tap Use the RawBT app.' : '', raw() && !ser() ? 'Update Chrome to connect without RawBT.' : ''].filter(Boolean).join(' ')}</p></div>`;
+};
 const redraw = () => $$('.prn').forEach(e => e.outerHTML = card());
 const test = mm => `<div class="pp1"><div class="ce"><h1>TeaMax Cafe</h1><p>The printer works.</p><p>₹ 1,234.00</p><h2>${+mm === 58 ? '2 inch (58 mm)' : '3 inch (80 mm)'} paper</h2><p>Both ends of the lines should be visible.</p></div></div>`;
+const NEAR = "Chrome can't use Bluetooth. Turn Bluetooth on and allow Nearby devices for Chrome in the device settings.";
+async function ready(mm, k, first) { await queue(drop); await first(); kind = k; toast('Connecting'); const w = await mm(), ok = await send1(() => test(w), w); if (ok) { store.set(KEY, { auto: false, kind: k, id: k === 'le' ? le.id : '' }); redraw(); toast(k === 'rb' ? 'Sent to RawBT' : 'Printer is ready'); } else { if (k === 'le') le = null; toast(why || BAD, true); } kind = null; }
 export const pacts = mm => ({
-  pset: async () => { let p; try { p = await navigator.serial.requestPort(); } catch (e) { return toast(e && e.name === 'NotFoundError' ? 'No printer chosen' : "Chrome couldn't open the printer list. Allow Nearby devices for Chrome in the device settings.", true); }
-    await queue(drop); for (const o of await navigator.serial.getPorts()) if (o !== p && o.forget) try { await o.forget(); } catch (e) {} toast('Connecting'); const w = await mm(); if (await send1(() => test(w), w)) { store.set(KEY, { auto: false }); redraw(); toast('Printer is ready'); } else toast(BAD, true); },
+  pset: async () => { let p; try { p = await navigator.serial.requestPort(); } catch (e) { return toast(e && e.name === 'NotFoundError' ? 'No printer chosen' : NEAR, true); } await ready(mm, 'bt', () => forget(p)); },
+  pfind: async () => { try { await pickLe(); } catch (e) { return toast(e && e.name === 'NotFoundError' && !/adapter|permission/i.test(e.message) ? 'No printer chosen' : NEAR, true); } await ready(mm, 'le', () => {}); },
+  praw: () => ready(mm, 'rb', () => {}),
   ptest: async (d, b) => { b.disabled = true; const w = await mm(), ok = await send1(() => test(w), w); b.disabled = false; toast(ok ? 'Sent to the printer' : BAD, !ok); },
-  pauto: (d, b) => { store.set(KEY, { auto: b.checked }); toast(b.checked ? 'Kitchen slips will print by themselves' : 'Kitchen slips print when you tap Print'); },
-  poff: async () => { await queue(drop); for (const o of await navigator.serial.getPorts()) if (o.forget) try { await o.forget(); } catch (e) {} store.set(KEY, null); redraw(); toast('Printer removed'); },
+  pauto: (d, b) => { store.set(KEY, { ...conf(), auto: b.checked }); toast(b.checked ? 'Kitchen slips will print by themselves' : 'Kitchen slips print when you tap Print'); },
+  poff: async () => { await queue(drop); await forget(); if (le && le.forget) try { await le.forget(); } catch (e) {} le = null; store.set(KEY, null); redraw(); toast('Printer removed'); },
 });

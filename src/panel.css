@@ -80,5 +80,5 @@ button.strip{width:100%;text-align:left;border:0;border-bottom:1px solid #ffffff
 @media print{#kot .pp1{box-shadow:none}}
 .step{display:inline-flex;align-items:center;background:var(--ink);color:#fff;border-radius:11px;height:42px;min-width:112px;justify-content:space-between}.step button{width:40px;height:42px;display:grid;place-items:center;color:#fff}.step .ic{width:17px;height:17px}.step b{min-width:20px;text-align:center}
 .chips{display:flex;flex-wrap:wrap;gap:8px}.chips button{min-height:42px;padding:0 14px;border-radius:21px;border:2px solid var(--line);font-weight:600;font-size:15px;background:#fff}
-.prn{background:#fff;border-radius:14px;padding:16px;margin-top:16px;max-width:620px}.prn p{margin:0}.prn .prb{display:flex;align-items:center;gap:18px;margin-top:12px}.prn .ck{margin-top:8px}
+.prn{background:#fff;border-radius:14px;padding:16px;margin-top:16px;max-width:620px}.prn p{margin:0}.prn .prb{display:flex;flex-wrap:wrap;align-items:center;gap:18px;margin-top:12px}.prn .ck{margin-top:8px}
 .ras{position:fixed;left:-2000px;top:0;visibility:hidden;pointer-events:none}.ras .pp1{padding:0 0 1mm!important}.ras.w58 .pp1{width:48mm!important}.ras.w80 .pp1{width:72mm!important}

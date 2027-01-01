@@ -5,7 +5,10 @@ from PIL import Image
 S='/home/claude/teamax/build/';U='http://localhost:8787';errs=[]
 FAKE="""(()=>{const P=window.__p={mode:'ok',opens:0,closes:0,asked:0,data:[],prints:0};window.print=()=>P.prints++;
 const port={writable:null,async open(){P.opens++;if(P.mode=='off')throw new DOMException('x','NetworkError');if(P.mode=='first'){P.mode='ok';throw new DOMException('x','NetworkError')}this.writable=new WritableStream({write(c){if(P.mode=='die')throw new Error('gone');for(const x of c)P.data.push(x)}})},async close(){P.closes++;this.writable=null},async forget(){localStorage.removeItem('granted')}};
-Object.defineProperty(navigator,'serial',{configurable:true,value:{async getPorts(){return localStorage.getItem('granted')?[port]:[]},async requestPort(){P.asked++;if(P.mode=='cancel')throw new DOMException('x','NotFoundError');localStorage.setItem('granted','1');return port}}});})()"""
+Object.defineProperty(navigator,'serial',{configurable:true,value:{async getPorts(){return localStorage.getItem('granted')?[port]:[]},async requestPort(){P.asked++;if(P.mode=='cancel')throw new DOMException('x','NotFoundError');localStorage.setItem('granted','1');return port}}});
+const mk=(u,p)=>({uuid:u,properties:p,async writeValueWithResponse(b){if(b.length>180)throw new Error('big');for(const x of b)P.data.push(x)},async writeValueWithoutResponse(b){for(const x of b)P.data.push(x)}});
+const dev={id:'le1',gatt:{connected:false,async connect(){P.leopens=(P.leopens||0)+1;this.connected=true;return this},disconnect(){this.connected=false},async getPrimaryServices(){return P.mode=='notprinter'?[]:[{async getCharacteristics(){return [mk('0000ff01-0000-1000-8000-00805f9b34fb',{notify:true}),mk('0000ff03-0000-1000-8000-00805f9b34fb',{writeWithoutResponse:true}),mk('0000ff02-0000-1000-8000-00805f9b34fb',{write:true})]}}]}}};
+Object.defineProperty(navigator,'bluetooth',{configurable:true,value:{async requestDevice(){P.leasked=(P.leasked||0)+1;if(P.mode=='cancel')throw new DOMException('User cancelled the requestDevice() chooser.','NotFoundError');return dev}}});})()"""
 def sql(q): return subprocess.run(['psql','-h','/tmp/tmpg','-p','5544','-U','postgres','teamax','-Atc',q],capture_output=True,text=True).stdout.strip()
 def ok(c,m):
     print(('PASS ' if c else 'FAIL ')+m)
@@ -34,7 +37,7 @@ async def main():
   async with async_playwright() as p:
     b=await p.chromium.launch(channel='chrome')
     async def page(fake=True,ua=None):
-        c=await b.new_context(viewport={'width':1180,'height':900},**({'user_agent':ua} if ua else {}));await c.add_init_script(FAKE if fake else "Object.defineProperty(Navigator.prototype,'serial',{get:undefined});delete Navigator.prototype.serial");g=await c.new_page();g.on('pageerror',lambda e:(print('ERR',e),errs.append(str(e))));return g
+        c=await b.new_context(viewport={'width':1180,'height':900},**({'user_agent':ua} if ua else {}));await c.add_init_script(FAKE if fake else "Object.defineProperty(Navigator.prototype,'serial',{get:undefined});delete Navigator.prototype.serial;Object.defineProperty(Navigator.prototype,'bluetooth',{get:undefined});delete Navigator.prototype.bluetooth");g=await c.new_page();g.on('pageerror',lambda e:(print('ERR',e),errs.append(str(e))));return g
     ad=await page();await ad.goto(U+'/admin');await ad.fill('[name=c]','LOCAL-TEST');await ad.fill('[name=n]','Owner');await ad.fill('[name=p]','test-pass-1');await ad.click('form button');await ad.wait_for_selector('.kp')
     rpc=lambda f,**a:ad.evaluate("async([f,a])=>(await (await fetch('/rest/v1/rpc/'+f,{method:'POST',body:JSON.stringify(a)})).json())",[f,a]);tok=await ad.evaluate("JSON.parse(localStorage.getItem('tm:staff')).token")
     await rpc('admin_settings',p_tok=tok,p_new={'fssai':'22345678901234','paper_mm':'58','upi_id':'teamax@upi','upi_name':'TeaMax Cafe'})
@@ -69,9 +72,21 @@ async def main():
     if await w.is_visible('#go'): await w.click('#go')
     await w.wait_for_timeout(900);ok(await w.evaluate('__p.data.length')==0,'reloading does not print old orders');await tab('bills');ok('is set up' in await w.inner_text('.prn'),'printer is remembered after a reload');await w.click('[data-a=ptest]');await w.wait_for_timeout(1000);ok(await w.evaluate('__p.data.length')>1000 and await st('asked')==0,'prints again without asking')
     await w.wait_for_timeout(15500);ok(await st('closes')>=1,'lets go of the printer when idle');await w.click('[data-a=poff]');await expect(w.locator('.prn')).to_contain_text('Connect printer');ok(True,'printer can be removed')
+    # low energy printers
+    await mode('cancel');await w.click('[data-a=pfind]');await expect(w.locator('#toast')).to_contain_text('No printer chosen');await mode('notprinter');await w.click('[data-a=pfind]');await expect(w.locator('#toast')).to_contain_text("isn't a printer",timeout=8000);ok('Connect printer' in await w.inner_text('.prn'),'picking headphones by mistake is explained')
+    await mode('ok');await w.click('[data-a=pfind]');await expect(w.locator('.prn')).to_contain_text('is set up',timeout=9000);W,H,bad,im=decode(await st('data'));ok(W==384 and bad is None and H>150,'low energy printer connects and prints the test page');n=await st('leasked');await mode('ok');await w.click('[data-a=ptest]');await w.wait_for_timeout(1500);ok(await st('leasked')==n and decode(await st('data'))[2] is None and await w.evaluate('__p.data.length')>1000,'prints again without asking');await w.screenshot(path=S+'p5.png')
+    await w.reload();await w.wait_for_timeout(500)
+    if await w.is_visible('#go'): await w.click('#go')
+    await tab('bills');await w.wait_for_timeout(300);await w.click('[data-a=ptest]');await expect(w.locator('#toast')).to_contain_text('Sent to the printer',timeout=8000);ok(await st('leasked')==1,'after a reload it asks once');await w.click('[data-a=poff]');await expect(w.locator('.prn')).to_contain_text('Search nearby');await w.screenshot(path=S+'p6.png')
     # admin, 80 mm
     await rpc('admin_settings',p_tok=tok,p_new={'paper_mm':'80'});await rpc('staff_close',p_tok=tok,p_session=sql("select id from sessions where table_id=(select id from tables where label='Table 1')"),p_method='cash',p_discount=0);await ad.click('.tabs [data-t=bills]');await ad.click('[data-a=pset]');await expect(ad.locator('.prn')).to_contain_text('is set up',timeout=8000);await ad.evaluate('__p.data=[]');await ad.click('.bi');await ad.click('[data-a=bprint]');await ad.wait_for_timeout(1500);W,H,bad,im=decode(await ad.evaluate('__p.data'),S+'p3.png');ok(W==576 and bad is None,f'admin page, 3 inch paper {W}x{H}')
-    o=await page(False,'Mozilla/5.0 (Linux; Android 13; Tab) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36');await signin(o);await o.click('.tabs [data-t=bills]');ok('Update Chrome' in await o.inner_text('.prn'),'an old browser is told to update')
+    # RawBT, in an older browser
+    o=await page(False,'Mozilla/5.0 (Linux; Android 13; Tab) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36');await o.add_init_script("window.__r=[];window.print=()=>window.__r.push('window');addEventListener('click',e=>{const a=e.target.closest&&e.target.closest('a[href^=\"intent:\"]');if(a){e.preventDefault();__r.push(a.href)}},true)");await signin(o);await o.click('.tabs [data-t=bills]');ok('Update Chrome' in await o.inner_text('.prn'),'an old browser is told to update')
+    await o.click('[data-a=praw]');await expect(o.locator('.prn')).to_contain_text('through RawBT',timeout=8000);await o.evaluate('__r.length=0');await o.click('.bi');await o.click('[data-a=bprint]');await o.wait_for_timeout(1500);R=await o.evaluate('__r')
+    import re,base64
+    m=re.fullmatch(r'intent:base64,([A-Za-z0-9+/=]+)#Intent;scheme=rawbt;package=ru\.a402d\.rawbtprinter;end;',R[0]);W,H,bad,im=decode(list(base64.b64decode(m[1])));ok(len(R)==1 and W==576 and bad is None and H>500,f'RawBT gets the whole bill in one tap, no print window ({len(R[0])//1024} KB)');await o.reload();await o.wait_for_timeout(600);await o.click('#sheet [data-a=close]') if await o.is_visible('#sheet [data-a=close]') else None
+    if await o.is_visible('#go'): await o.click('#go')
+    await o.click('.tabs [data-t=bills]');ok('through RawBT' in await o.inner_text('.prn') and await o.locator('[data-a=pauto]').count()==0,'RawBT is remembered');await o.screenshot(path=S+'p7.png')
     await b.close()
   print('ERRORS',errs)
 asyncio.run(main())
