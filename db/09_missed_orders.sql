@@ -47,7 +47,7 @@ create function public.staff_push_test(p_tok text,p_endpoint text) returns jsonb
 create function public.push_work(p_hook text) returns jsonb language plpgsql security definer set search_path='' as $$
 declare c app.push_cfg; j jsonb; begin select * into c from app.push_cfg where id=1; if p_hook is distinct from c.hook then raise exception 'auth'; end if;
  if c.pub is null then return '{"need_keys":true}'; end if;
- with q as(delete from app.push_queue returning *) select coalesce(jsonb_agg(jsonb_build_object('endpoint',s.endpoint,'p256dh',s.p256dh,'auth',s.auth,'title',q.title,'body',q.body,'tag',q.tag) order by q.id),'[]') into j
+ with q as(delete from app.push_queue where id>0 returning *) select coalesce(jsonb_agg(jsonb_build_object('endpoint',s.endpoint,'p256dh',s.p256dh,'auth',s.auth,'title',q.title,'body',q.body,'tag',q.tag) order by q.id),'[]') into j
   from q join public.push_subs s on q.endpoint is null or q.endpoint=s.endpoint join public.staff_sessions x on x.token_hash=s.token_hash and x.expires_at>now() join public.staff st on st.id=x.staff_id and st.active;
  return jsonb_build_object('pub',c.pub,'priv',c.priv,'jobs',j); end $$;
 create function public.push_keys(p_hook text,p_pub text,p_priv text) returns jsonb language plpgsql security definer set search_path='' as $$ begin
