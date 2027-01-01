@@ -4,9 +4,9 @@ import { conf, send1, pacts, BAD } from './printer.js';
 const LOGO = ($('.logo') || {}).outerHTML || '', logo = () => LOGO;
 export const PAY = { cash: 'Cash', upi: 'UPI', card: 'Card' };
 export const paid = b => b.method === 'void' ? 'Cancelled' : b.method === 'unpaid' ? 'Not paid' : (b.pays || []).length > 1 ? b.pays.map(p => `${PAY[p.m]} ${inr(p.a)}`).join(', ') : b.pays && b.pays.length ? PAY[b.pays[0].m] : 'Nothing to pay';
-const two = n => Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+export const two = n => Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const date = d => new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
-const row = (a, b, c = '') => `<div class="r ${c}"><span>${a}</span><span>${b}</span></div>`;
+export const row = (a, b, c = '') => `<div class="r ${c}"><span>${a}</span><span>${b}</span></div>`;
 
 // ---------- on paper ----------
 export const mmOf = v => +v === 58 ? 58 : 80;
@@ -28,9 +28,10 @@ export const slip = o => { const it = o.items.filter(i => i.s !== 'cancelled'); 
 export const page = css => { let s = $('#pgs'); if (!s) { s = document.createElement('style'); s.id = 'pgs'; document.head.appendChild(s); } s.textContent = `@page{${css}}`; };
 // A kitchen slip: straight to the Bluetooth printer when one is set up here, otherwise through the print window.
 export async function printSlip(o, mm) { if (conf()) return send1(() => slip(o), mmOf(mm)); printOut(slip(o), mm); return true; }
+export async function printAny(html, mm) { if (!conf()) return printOut(html, mm); const ok = await send1(() => html, mmOf(mm)); toast(ok ? 'Sent to the printer' : BAD, !ok); }
 export function printOut(html, mm) {
   let k = $('#kot'); if (!k) { k = document.createElement('div'); k.id = 'kot'; document.body.appendChild(k); }
-  const w = mmOf(mm); page(`size:${w}mm auto;margin:0`); k.className = 'w' + w; k.innerHTML = html; document.body.classList.remove('pq'); document.body.classList.add('pk'); window.print();
+  const w = mmOf(mm); page(`size:${w}mm auto;margin:0`); k.className = 'w' + w; k.innerHTML = html; document.body.classList.remove('pq', 'pr'); document.body.classList.add('pk'); window.print();
 }
 
 // ---------- splitting a payment ----------
