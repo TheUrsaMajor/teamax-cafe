@@ -1,5 +1,6 @@
 import { $, $$, esc, inr, store, sleep, rpc, live, toast, clock, ago, ic, dot, sheet, closeSheet, sheetCls, LABEL, actions, extras, payLink, qrSvg, siren } from './common.js';
-import { billing, slip, printOut } from './bill.js';
+import { billing, printSlip } from './bill.js';
+import { card, conf, BAD } from './printer.js';
 import { pushBox, pushSync, pushActions } from './push.js';
 import { panelBrowse, syncStock, goPanel, fold, tools } from './browse.js';
 import { login, msg } from './login.js';
@@ -25,7 +26,11 @@ async function pull() {
 }
 // Several tables can change at the same moment, so: never go back to an older answer, never redraw under a finger, never let a moved button take the tap.
 let press = 0, dirty = false, hold = false, only = null, by = store.get('tm:by') || 'stage', moved = 0, was = [];
-function apply(r) { if (S && new Date(r.now) < new Date(S.now)) return load(); r.tables = r.tables.map(t => ({ ...t, key: String(t.id) })).concat((r.pickups || []).map(t => ({ ...t, key: t.s.id, pick: true }))); S = r; skew = new Date(r.now) - Date.now(); paint(); }
+function apply(r) { if (S && new Date(r.now) < new Date(S.now)) return load(); r.tables = r.tables.map(t => ({ ...t, key: String(t.id) })).concat((r.pickups || []).map(t => ({ ...t, key: t.s.id, pick: true }))); const was = S; S = r; skew = new Date(r.now) - Date.now(); paint(); if (was) auto(was); }
+async function kot(o) { const ok = await printSlip(o, S.mm), c = conf(); if (!ok) return toast(`${o.table}, order ${o.n} did not print. ${BAD}`, true); if (c) toast(`Kitchen slip printed, ${o.table}`); await raw('staff_kot', { p_order: o.id }); load(); }
+// Kitchen slips that print by themselves once an order is accepted, on whichever device that happens. Only devices with a printer and the switch on do this.
+const slipped1 = new Set();
+function auto(was) { const c = conf(); if (!c || !c.auto) return; const old = new Map(was.orders.map(o => [o.id, o.status])); S.orders.filter(o => o.status === 'accepted' && !o.kot && !slipped1.has(o.id) && (old.get(o.id) || 'new') === 'new').forEach(o => { slipped1.add(o.id); kot(o); }); }
 function paint() { if (hold || press > Date.now()) { dirty = true; return; } dirty = false; draw(); alarm(); }
 document.addEventListener('pointerdown', () => { press = Date.now() + 1500; }, true);
 const release = () => setTimeout(() => { press = 0; if (dirty && S) paint(); }, 60); document.addEventListener('pointerup', release, true); document.addEventListener('pointercancel', release, true);
@@ -98,7 +103,7 @@ async function setStock(ids, onn) { busy = true; menu.items.forEach(i => ids.inc
 const raw = async (fn, a = {}) => { ver++; const r = await rpc(fn, { p_tok: me.token, ...a }, 0); ver++; if (r.error === 'auth') out(); return r; };
 let closed = null, bt = 0;
 async function loadBills(force) { if (!force && Date.now() - bt < 2500) return; bt = Date.now(); const r = await rpc('staff_bills', { p_tok: me.token }, 1); if (r.bills) { closed = r.bills; if (tab === 'bills') drawBills(); } }
-const drawBills = () => { if (!closed) return; const got = closed.reduce((a, b) => a + b.pays.reduce((x, p) => x + +p.a, 0), 0); swap($('#v'), `<h2 class="ar">Closed bills, last 24 hours</h2><p class="muted" style="margin-bottom:12px">${closed.length} bill${closed.length === 1 ? '' : 's'}, ${inr(got)} received. Tap one to print it again or fix a mistake.</p>${BL.list(closed)}`); };
+const drawBills = () => { if (!closed) return; const got = closed.reduce((a, b) => a + b.pays.reduce((x, p) => x + +p.a, 0), 0); swap($('#v'), `<h2 class="ar">Closed bills, last 24 hours</h2><p class="muted" style="margin-bottom:12px">${closed.length} bill${closed.length === 1 ? '' : 's'}, ${inr(got)} received. Tap one to print it again or fix a mistake.</p>${BL.list(closed)}${card()}`); };
 // Closes a table or hands over a pickup. Gives true when it worked.
 async function closeTable(t, m, d, pays) {
   const s = t.s, mine = S.orders.filter(o => o.session === s.id);
@@ -106,7 +111,7 @@ async function closeTable(t, m, d, pays) {
   const r = await call('staff_close', { p_session: s.id, p_method: m, p_discount: d, ...(pays ? { p_pays: pays } : {}) }); if (!r) { if (S) paint(); return false; }
   closeSheet(); bt = 0; toast(t.pick ? `${t.label} handed over` : 'Table closed'); return true;
 }
-const BL = billing({ call, raw, msg, ic, close: closeTable, done: r => { bt = 0; if (r && r.orders) apply(r); else load(); if (tab === 'bills') loadBills(true); } });
+const BL = billing({ mm: () => S.mm, call, raw, msg, ic, close: closeTable, done: r => { bt = 0; if (r && r.orders) apply(r); else load(); if (tab === 'bills') loadBills(true); } });
 
 let cur, disc = '', dm = store.get('tm:dm') === '%' ? '%' : '₹';
 // What the discount box is worth in rupees. A percentage is taken off the items and rounded to a whole rupee.
@@ -166,7 +171,7 @@ actions({
   dm: d => { if (dm === d.v) return; dm = d.v; store.set('tm:dm', dm); disc = ''; tableSheet(cur); $('#disc').focus(); }, payqr: () => payQr(), back: () => { const t = curT(), k = t && t.s ? +t.s.bill.discount : 0; if (k && off(t.s.bill) !== k) { dm = '₹'; disc = String(k); } tableSheet(cur); }, cust: custSheet,
   copy: async d => { let k = false; try { await navigator.clipboard.writeText(d.v); k = true; } catch (e) { const t = document.createElement('textarea'); t.value = d.v; t.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(t); t.select(); try { k = document.execCommand('copy'); } catch (e) {} t.remove(); } toast(k ? `${d.w} copied` : `Couldn't copy. Press and hold to select it.`, !k); },
   did: async (d, b, e) => { if (slipped(b, e)) return; b.disabled = true; await call('staff_request_done', { p_id: +d.id }); b.disabled = false; },
-  later: () => { bulk.forEach(x => snooze.set(x.k, Date.now() + 60000)); alarm(); }, print: d => { const o = order(d.id); printOut(slip(o), S.mm); raw('staff_kot', { p_order: o.id }).then(() => load()); },
+  later: () => { bulk.forEach(x => snooze.set(x.k, Date.now() + 60000)); alarm(); }, print: async (d, b) => { b.disabled = true; await kot(order(d.id)); b.disabled = false; },
   item: d => call('staff_item', { p_line: +d.id, p_status: d.s }),
   nostock: d => { const o = S.orders.find(x => x.items.some(i => i.id === +d.id)); if (!o) return; const i = o.items.find(x => x.id === +d.id); sheet(`<h2 class="sheet-h">${esc(i.name)} not available?</h2><div class="stack"><p>It comes off ${esc(o.table)}'s order and bill, and they'll see that on their phone.</p><button class="btn wide" data-a="nos" data-id="${i.id}" data-item="${i.item}">Remove, and turn it off on the menu</button><button class="btn wide line" data-a="nos" data-id="${i.id}">Only remove from this order</button></div>`, { cls: 'ns' }); },
   nos: async d => { closeSheet(); await call('staff_item', { p_line: +d.id, p_status: 'cancelled' }); if (d.item) { await call('staff_stock', { p_ids: [+d.item], p_on: false }); toast('Removed and turned off'); } },

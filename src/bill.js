@@ -1,5 +1,6 @@
 // Bills and kitchen slips: what goes on paper, closing with split payments, and correcting a bill. Used by the waiter screen and the admin panel.
 import { $, $$, esc, inr, clock, toast, sheet, closeSheet, sheetCls, extras, payLink, qrSvg } from './common.js';
+import { conf, send1, pacts, BAD } from './printer.js';
 const LOGO = ($('.logo') || {}).outerHTML || '', logo = () => LOGO;
 export const PAY = { cash: 'Cash', upi: 'UPI', card: 'Card' };
 export const paid = b => b.method === 'void' ? 'Cancelled' : b.method === 'unpaid' ? 'Not paid' : (b.pays || []).length > 1 ? b.pays.map(p => `${PAY[p.m]} ${inr(p.a)}`).join(', ') : b.pays && b.pays.length ? PAY[b.pays[0].m] : 'Nothing to pay';
@@ -25,6 +26,8 @@ export const slip = o => { const it = o.items.filter(i => i.s !== 'cancelled'); 
   <table><tbody>${it.map(i => `<tr><td class="kq">${i.q}</td><td><b>${esc(i.name)}</b>${i.v ? `<span class="kv">${esc(i.v)}</span>` : ''}${(i.a || []).map(a => `<span class="kv">+ ${esc(a)}</span>`).join('')}${i.note ? `<span class="kn">${esc(i.note)}</span>` : ''}</td></tr>`).join('')}</tbody></table>${o.note ? `<p class="kn big">${esc(o.note)}</p>` : ''}${row(`<b>Total items</b>`, `<b>${it.reduce((a, i) => a + i.q, 0)}</b>`)}</div>`; };
 // The print page stays set up after printing: phones and tablets draw it a moment later.
 export const page = css => { let s = $('#pgs'); if (!s) { s = document.createElement('style'); s.id = 'pgs'; document.head.appendChild(s); } s.textContent = `@page{${css}}`; };
+// A kitchen slip: straight to the Bluetooth printer when one is set up here, otherwise through the print window.
+export async function printSlip(o, mm) { if (conf()) return send1(() => slip(o), mmOf(mm)); printOut(slip(o), mm); return true; }
 export function printOut(html, mm) {
   let k = $('#kot'); if (!k) { k = document.createElement('div'); k.id = 'kot'; document.body.appendChild(k); }
   const w = mmOf(mm); page(`size:${w}mm auto;margin:0`); k.className = 'w' + w; k.innerHTML = html; document.body.classList.remove('pq'); document.body.classList.add('pk'); window.print();
@@ -80,8 +83,14 @@ export function billing(ctx) {
     payLine(); $('#sp').oninput = () => $('#bs').disabled = !payLine(); $('#sp').onsubmit = async e => { e.preventDefault(); if (!payLine()) return; $('#bs').disabled = true; const p = readPays(), ok = await ctx.close(t, p.length > 1 ? 'split' : p[0].m, disc, p.length > 1 ? p : null); if (!ok && $('#bs')) $('#bs').disabled = false; };
   }
   const acts = {
+    ...pacts(ctx.mm),
     bill: (d, b) => { b.disabled = true; open(d.id, d.d === undefined ? null : +d.d).then(() => b.disabled = false); }, bshow: show, bedit: edit, bfix: edit,
-    bprint: async (d, b) => { b.disabled = true; const r = await ctx.raw('staff_bill_print', { p_session: cur.id }); b.disabled = false; if (r.error) return toast(ctx.msg(r), true); cur = r; const qr = await qrOf(r); printOut(paper(r, qr), r.cafe.paper_mm); ctx.done(); if (sheetCls() === 'bil') show(); },
+    bprint: async (d, b) => {
+      const id = cur.id, mm = mmOf(cur.cafe.paper_mm); let err = null; b.disabled = true;
+      const got = async () => { const r = await ctx.raw('staff_bill_print', { p_session: id }); if (r.error) { err = ctx.msg(r); return null; } if (cur && cur.id === id) cur = r; return [r, await qrOf(r)]; };
+      if (conf()) { b.textContent = 'Printing'; const ok = await send1(async () => { const g = await got(); return g && paper(...g); }, mm); b.disabled = false; b.textContent = 'Print bill'; toast(err || (ok ? 'Sent to the printer' : BAD), !!err || !ok); if (!ok) return; }
+      else { const g = await got(); b.disabled = false; if (!g) return toast(err, true); printOut(paper(...g), mm); }
+      ctx.done(); if (sheetCls() === 'bil' && cur && cur.id === id) show(); },
     bq: (d, b) => { const id = +d.id; q[id] = Math.max(0, Math.min(50, q[id] + +d.d)); const e = b.closest('.bl'); $('b', e).textContent = q[id]; e.classList.toggle('gone', !q[id]); sum(); $('#be').textContent = ''; },
     rest: d => { const i = $('#py-' + d.m), g = Math.round((gap() + num(i.value)) * 100) / 100; i.value = g > 0 ? g : ''; auto = null; i.dispatchEvent(new Event('input', { bubbles: true })); },
     bwhy: d => { $('#bw').value = d.t; $('#be').textContent = ''; },

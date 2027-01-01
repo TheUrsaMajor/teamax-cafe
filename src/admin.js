@@ -1,5 +1,6 @@
 import { $, $$, esc, inr, img, store, rpc, upload, live, toast, clock, ic, dot, sheet, closeSheet, qrSvg, actions, extras, siren, ago } from './common.js';
 import { billing, paid, page } from './bill.js';
+import { card } from './printer.js';
 import { pushBox, pushSync, pushActions } from './push.js';
 import { panelBrowse, syncStock, goPanel, fold, tools } from './browse.js';
 import { QR_BASE } from './config.js';
@@ -40,7 +41,7 @@ const VIEW = {
   },
   async bills() {
     const r = await call('staff_bills', { p_from: from, p_to: to }); if (!r || tab !== 'bills') return; bills = r.bills; const ok = bills.filter(b => b.method !== 'void'), by = {}; ok.forEach(b => b.pays.forEach(p => by[p.m] = (by[p.m] || 0) + +p.a)); const due = ok.reduce((a, b) => a + +b.total - b.pays.reduce((x, p) => x + +p.a, 0), 0);
-    $('#v').innerHTML = `${dates()}<div class="kp k4"><div><span>Bills</span><b>${ok.length}</b></div><div><span>Cash</span><b>${inr(by.cash)}</b></div><div><span>UPI</span><b>${inr(by.upi)}</b></div><div><span>Card</span><b>${inr(by.card)}</b></div></div>${due ? `<p class="onote" style="margin:0 0 12px">${inr(due)} on these bills is not paid yet.</p>` : ''}<div class="date" style="margin:0 0 12px"><p class="muted">Tap a bill to print it again or fix a mistake.</p><button class="link" style="margin-left:auto" data-a="bcsv">Download as spreadsheet</button></div>${BL.list(bills)}`; wireDates();
+    $('#v').innerHTML = `${dates()}<div class="kp k4"><div><span>Bills</span><b>${ok.length}</b></div><div><span>Cash</span><b>${inr(by.cash)}</b></div><div><span>UPI</span><b>${inr(by.upi)}</b></div><div><span>Card</span><b>${inr(by.card)}</b></div></div>${due ? `<p class="onote" style="margin:0 0 12px">${inr(due)} on these bills is not paid yet.</p>` : ''}<div class="date" style="margin:0 0 12px"><p class="muted">Tap a bill to print it again or fix a mistake.</p><button class="link" style="margin-left:auto" data-a="bcsv">Download as spreadsheet</button></div>${BL.list(bills)}${card()}`; wireDates();
   },
   async menu() { menu = await call('admin_menu'); if (!menu || tab !== 'menu') return; $('#v').innerHTML = `<div class="tools">${tools('mf', find)}</div><div class="ph1 two2"><button class="btn line" data-a="edit">${ic('plus')} Add item</button><button class="btn line" data-a="cat">${ic('plus')} Add section</button></div><div id="ml"></div>`; $('#mf').oninput = e => { find = e.target.value; list(); }; list(); barH(); },
   async tables() { const r = await call('admin_tables'); set = set || await call('admin_settings'); if (!r || !set || tab !== 'tables') return; tables = r; drawTables(); },
@@ -63,7 +64,7 @@ function watch() { clearTimeout(wT); wT = setTimeout(async () => {
   const n = new Date(r.now), fresh = r.late.some(o => !known.includes(o.id)); known = r.late.map(o => o.id); $('#late').innerHTML = r.late.map(o => `<button class="strip bad lt" data-a="staff"><span><b>${esc(o.table)}</b> Order ${o.n} not accepted for ${ago(o.at, n)} min</span><u>Open waiter screen</u></button>`).join('');
   if (r.late.length && (fresh || Date.now() - rang > 60000)) { rang = Date.now(); siren(ac); navigator.vibrate && navigator.vibrate([500, 150, 500]); }
 }, 300); }
-let bills = []; const BL = billing({ call, msg, ic, day: 1, raw: async (fn, a) => { const r = await rpc(fn, { p_tok: me.token, ...a }, 0); if (r.error === 'auth') out(); return r; }, done: () => tab === 'bills' && VIEW.bills() });
+let bills = []; const BL = billing({ mm: async () => (await rpc('staff_state', { p_tok: me.token }, 1)).mm, call, msg, ic, day: 1, raw: async (fn, a) => { const r = await rpc(fn, { p_tok: me.token, ...a }, 0); if (r.error === 'auth') out(); return r; }, done: () => tab === 'bills' && VIEW.bills() });
 const barH = () => document.documentElement.style.setProperty('--bar', $('.bar').offsetHeight + 'px'); addEventListener('resize', () => $('.bar') && barH());
 const toMenu = (id, item) => { if (find) { find = ''; $('#mf').value = ''; list(); } goPanel(id, item); };
 function list() {
