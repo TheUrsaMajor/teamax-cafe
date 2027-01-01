@@ -111,5 +111,7 @@ export function qrSvg(text) {
 }
 // "Chicken, extra cheese" style line for an ordered item
 export const extras = i => (i.a || []).map(x => '+ ' + esc(x)).join(', ');
+// Rising and falling siren for an order nobody has answered.
+export const siren = ac => { if (!ac || ac.state !== 'running') return; const t = ac.currentTime; for (let i = 0; i < 4; i++) { const o = ac.createOscillator(), g = ac.createGain(), d = t + i * .42; o.type = 'square'; o.frequency.setValueAtTime(700, d); o.frequency.linearRampToValueAtTime(1350, d + .36); g.gain.setValueAtTime(.0001, d); g.gain.exponentialRampToValueAtTime(.8, d + .03); g.gain.exponentialRampToValueAtTime(.0001, d + .4); o.connect(g); g.connect(ac.destination); o.start(d); o.stop(d + .41); } };
 export const LABEL = { waiter: 'Call the waiter', water: 'Drinking water', cutlery: 'Cutlery or tissues', clean: 'Clean the table', bill: 'Bring the bill', paid: 'Says they have paid', other: 'Something else' };
 export const actions = map => document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (!b || b.disabled) return; const f = b.dataset.a === 'close' ? closeSheet : map[b.dataset.a]; if (f) { if (b.tagName === 'A' && b.getAttribute('href') === '#') e.preventDefault(); f(b.dataset, b, e); } });

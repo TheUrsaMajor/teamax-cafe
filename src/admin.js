@@ -1,4 +1,5 @@
-import { $, $$, esc, inr, img, store, rpc, upload, live, toast, clock, ic, dot, sheet, closeSheet, qrSvg, actions, extras } from './common.js';
+import { $, $$, esc, inr, img, store, rpc, upload, live, toast, clock, ic, dot, sheet, closeSheet, qrSvg, actions, extras, siren, ago } from './common.js';
+import { pushBox, pushSync, pushActions } from './push.js';
 import { panelBrowse, syncStock, goPanel, fold, tools } from './browse.js';
 import { QR_BASE } from './config.js';
 import { login, msg } from './login.js';
@@ -12,8 +13,8 @@ const day = n => { const d = new Date(); d.setDate(d.getDate() - n); return iso(
 let from = day(0), to = day(0);
 const nice = d => new Date(d + 'T12:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 const TABS = [['home', 'Overview'], ['orders', 'Orders'], ['menu', 'Menu'], ['tables', 'Tables & QR'], ['feedback', 'Feedback'], ['team', 'Team'], ['log', 'Log'], ['settings', 'Settings']];
-const net = live(t => { if (tab === 'home' || tab === 'orders' || (tab === 'log' && L.rows.length <= 100)) { clearTimeout(net.t); net.t = setTimeout(() => VIEW[tab](true), 600); } });
-function start(r) { me = r; $('#app').innerHTML = `<div class="bar"><h1>TeaMax<span> admin</span></h1><nav class="tabs"></nav><button class="btn sm sun" data-a="staff">Waiter screen</button><button class="sq" data-a="out" aria-label="Sign out">${ic('out')}</button></div><div class="wrap" id="v"></div>`; if (!net.on) { net.on = 1; net.set(['staff']); net.start(); } go('home'); }
+const net = live(t => { watch(); if (tab === 'home' || tab === 'orders' || (tab === 'log' && L.rows.length <= 100)) { clearTimeout(net.t); net.t = setTimeout(() => VIEW[tab](true), 600); } });
+function start(r) { me = r; $('#app').innerHTML = `<div class="bar"><h1>TeaMax<span> admin</span></h1><nav class="tabs"></nav><button class="btn sm sun" data-a="staff">Waiter screen</button><button class="sq" data-a="out" aria-label="Sign out">${ic('out')}</button></div><div id="late" role="alert"></div><div class="wrap" id="v"></div>`; if (!net.on) { net.on = 1; net.set(['staff']); net.start(); } pushSync(me.token); watch(); go('home'); }
 function go(t) { tab = t; $('.tabs').innerHTML = TABS.map(x => `<button data-a="tab" data-t="${x[0]}" class="${x[0] === t ? 'on' : ''}">${x[1]}</button>`).join(''); const n = $('.tabs'), on = $('.tabs .on'); n.scrollLeft = on.offsetLeft - n.offsetLeft - (n.clientWidth - on.offsetWidth) / 2; scrollTo(0, 0); $('#v').innerHTML = '<p class="empty">Loading</p>'; VIEW[t](); }
 const dates = () => `<div class="date">${[['Today', 0, 0], ['Yesterday', 1, 1], ['7 days', 6, 0], ['30 days', 29, 0]].map(p => `<button class="pill ${from === day(p[1]) && to === day(p[2]) ? 'on' : ''}" data-a="range" data-f="${day(p[1])}" data-to="${day(p[2])}">${p[0]}</button>`).join('')}<span class="dr"><input type="date" id="df" value="${from}" aria-label="From"> to <input type="date" id="dt" value="${to}" aria-label="To"></span></div>`;
 const wireDates = () => { const f = () => { if ($('#df').value && $('#dt').value) { from = $('#df').value; to = $('#dt').value; if (from > to) to = from; VIEW[tab](); } }; $('#df').onchange = f; $('#dt').onchange = f; };
@@ -50,6 +51,13 @@ const VIEW = {
   },
   async settings() { set = await call('admin_settings'); if (!set || tab !== 'settings') return; drawSettings(); },
 };
+// Missed orders show here too, so the owner notices when the counter doesn't.
+let ac, wT, rang = 0, known = []; document.addEventListener('pointerdown', () => { try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); if (ac.state !== 'running') ac.resume(); } catch (e) {} });
+function watch() { clearTimeout(wT); wT = setTimeout(async () => {
+  if (!me) return; const r = await rpc('staff_late', { p_tok: me.token }); wT = setTimeout(watch, 15000); if (!me || !r.late || !$('#late')) return;
+  const n = new Date(r.now), fresh = r.late.some(o => !known.includes(o.id)); known = r.late.map(o => o.id); $('#late').innerHTML = r.late.map(o => `<button class="strip bad lt" data-a="staff"><span><b>${esc(o.table)}</b> Order ${o.n} not accepted for ${ago(o.at, n)} min</span><u>Open waiter screen</u></button>`).join('');
+  if (r.late.length && (fresh || Date.now() - rang > 60000)) { rang = Date.now(); siren(ac); navigator.vibrate && navigator.vibrate([500, 150, 500]); }
+}, 300); }
 const barH = () => document.documentElement.style.setProperty('--bar', $('.bar').offsetHeight + 'px'); addEventListener('resize', () => $('.bar') && barH());
 const toMenu = (id, item) => { if (find) { find = ''; $('#mf').value = ''; list(); } goPanel(id, item); };
 function list() {
@@ -104,6 +112,7 @@ function drawSettings() {
   <div class="box stack"><h2>Cafe and socials</h2>${F('name', 'Cafe name', 'required')}<div class="f2">${F('phone', 'Phone', 'inputmode="tel"')}${F('whatsapp', 'WhatsApp number', 'inputmode="tel"')}</div>${F('instagram', 'Instagram username')}${F('facebook', 'Facebook link', 'placeholder="https://"')}${F('zomato', 'Zomato link', 'placeholder="https://"')}${F('swiggy', 'Swiggy link', 'placeholder="https://"')}${F('maps_url', 'Google Maps link', 'placeholder="https://"')}${F('review_url', 'Google review link', 'placeholder="https://"')}</div>
   <div class="box stack"><h2>Bill and payment</h2>${F('upi_id', 'UPI ID, or the link inside your payment QR', 'placeholder="name@bank" autocapitalize="off" autocomplete="off"')}${F('upi_name', 'Name shown in the UPI app')}<div class="f2">${F('tax_pct', 'Tax added to the bill, %', 'inputmode="decimal"')}${F('tax_label', 'Tax name')}</div><p class="muted">Keep tax at 0 if your menu prices already include it.</p></div>
   <div class="box stack"><h2>Guest details</h2><label>Before the first order, ask for<select name="ask_details">${[['phone', 'Name, and mobile number if they wish'], ['name', 'Name only'], ['off', 'Nothing']].map(x => `<option value="${x[0]}" ${(s.ask_details || 'off') === x[0] ? 'selected' : ''}>${x[1]}</option>`).join('')}</select></label><p class="muted">Your staff see these on the order and the table's bill. Mobile numbers are deleted 30 days after the visit.</p></div>
+  <div class="box stack"><h2>Missed orders</h2><label>Alert everyone again if nobody accepts an order within<select name="late_mins">${[['2', '2 minutes'], ['3', '3 minutes'], ['5', '5 minutes'], ['10', '10 minutes'], ['0', 'Never']].map(x => `<option value="${x[0]}" ${(s.late_mins || '3') === x[0] ? 'selected' : ''}>${x[1]}</option>`).join('')}</select></label><p class="muted">The waiter screen turns red with a siren, this admin page shows a warning, and the guest is told to call someone over.</p>${pushBox()}</div>
   <div class="box stack"><h2>Activity log</h2><label>Keep the log for<select name="log_days">${[[30, '30 days'], [90, '3 months'], [180, '6 months'], [365, '1 year']].map(x => `<option value="${x[0]}" ${String(s.log_days || 90) === String(x[0]) ? 'selected' : ''}>${x[1]}</option>`).join('')}</select></label><p class="muted">Older entries are cleared by themselves. Orders and bills are never cleared.</p></div></div>
   <div class="fa pg"><span class="grow" id="dirty">Nothing changed yet</span><button class="btn" id="save">Save settings</button></div></form>`;
   const ch = $('#sf').oninput = () => { $('#dirty').textContent = 'Changes not saved yet'; $('.fa.pg').classList.add('on'); }; $('#sf').onchange = ch;
@@ -125,7 +134,7 @@ function drawLog() {
 }
 setInterval(() => { if (me && tab === 'log' && !document.hidden && L.rows.length <= 100) VIEW.log(true); }, 10000);
 const sure = (b, t, f) => { if (!b._s) { b._s = 1; b.textContent = t; return; } b.disabled = true; f(); };
-actions({
+actions({ ...pushActions(() => me.token),
   tab: d => { L.s = ''; if (d.t === 'orders' && tab === 'home') filt = 'open'; else filt = ''; go(d.t); }, staff: () => location.href = '/staff', out: (d, b) => { if (!b._s) { b._s = 1; return toast('Tap again to sign out'); } rpc('staff_logout', { p_tok: me.token }); out(); },
   range: d => { from = d.f; to = d.to; VIEW[tab](); }, filt: d => { filt = d.f; VIEW.orders(); },
   csv: () => { const rows = [['Date', 'Time', 'Order', 'Table', 'Status', 'Item', 'Option', 'Extras', 'Quantity', 'Price', 'Amount', 'Added by', 'Note', 'Payment', 'Customer', 'Mobile']]; orders.forEach(o => o.items.forEach(i => rows.push([o.day, clock(o.at), o.n, o.table, i.s === 'cancelled' ? 'removed' : o.status, i.name, i.v, (i.a || []).join(', '), i.q, i.p, i.p * i.q, i.who, i.note, o.pay, o.cust ? o.cust.n : '', o.cust ? o.cust.p : '']))); sheetFile(rows, 'teamax-orders'); },
