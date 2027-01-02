@@ -75,7 +75,7 @@ async def main():
     await w.click('.tb:has-text("Table 2")')
     await w.wait_for_timeout(400)
     if await w.locator('[data-a=take]:visible').count(): await w.click('[data-a=take]:visible')
-    await w.wait_for_selector('.opx');await w.locator('.opx').nth(0).click();await w.click('[data-a=opsend]:visible');await vis(w,'sent for Table 2');ok(True,'waiter takes order for a table')
+    await w.wait_for_selector('.opx');await w.locator('.opx .add').nth(0).click();await w.click('[data-a=opsend]:visible');await vis(w,'sent for Table 2');ok(True,'waiter takes order for a table')
     await w.wait_for_timeout(450);await w.click('.tabs [data-t=orders]');await w.wait_for_timeout(300);await w.click('.tick.new [data-a=to]');await w.wait_for_timeout(300);await w.click('.tabs [data-t=tables]');await w.wait_for_timeout(300)
     await w.click('.tb:has-text("Table 2")');await w.click('[data-a=mv]');await w.click('[data-a=mvto]:has-text("Table 9")');await w.wait_for_timeout(400);ok(sql("select table_label from orders order by id desc limit 1")=='Table 9','move table')
     # offline

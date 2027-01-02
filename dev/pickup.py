@@ -35,7 +35,7 @@ async def main():
     await w.click('.tb:has-text("Pickup 3")');await w.click('#askp [data-m=cash]');await expect(w.locator('#toast')).to_contain_text('not ready yet');ok(sql("select status from sessions where label='Pickup 3'")=='open','cannot hand over an unfinished order');await w.click('#sheet [data-a=close]');await w.wait_for_timeout(300)
     for _ in range(2):
         await w.click('.tb.pk');await w.wait_for_timeout(250)
-        await w.wait_for_selector('.opx');await w.locator('.opx').nth(0).click();await w.click('[data-a=opsend]:visible');await expect(w.locator('#toast')).to_contain_text('sent for Pickup');await w.wait_for_timeout(500)
+        await w.wait_for_selector('.opx');await w.locator('.opx .add').nth(0).click();await w.click('[data-a=opsend]:visible');await expect(w.locator('#toast')).to_contain_text('sent for Pickup');await w.wait_for_timeout(500)
         while await w.locator('#alert:not([hidden])').count(): await w.click('#alert [data-a=later]');await w.wait_for_timeout(150)
     ok(sql("select string_agg(label,',' order by label) from sessions where solo and label is not null and status='open'")=='Pickup 2,Pickup 3,Pickup 5,Pickup 6','waiter can start pickup orders for people without a phone, each separate')
     await w.click('.tb:has-text("Pickup 5")');await w.wait_for_timeout(250)

@@ -1,7 +1,8 @@
 // Taking an order on the waiter screen: it opens in place of the table grid, and nothing reaches the table until Send is tapped.
 // What has been picked is kept on this device, so an alert, another tab or a reload never loses it.
-import { $, $$, esc, inr, store, rpc, toast, ic, dot, img, sheet, closeSheet, sheetCls, extras } from './common.js';
+import { $, $$, esc, inr, store, rpc, toast, ic, dot, sheet, closeSheet, sheetCls, extras } from './common.js';
 import { conf } from './printer.js';
+import { browse, fold } from './browse.js';
 const KEY = 'tm:draft', KEEP = 3 * 3600e3, wide = matchMedia('(min-width:900px)');
 const key = t => t.s ? 's' + t.s.id : 't' + t.id, newReq = () => 'w' + Date.now().toString(36) + Math.random().toString(36).slice(2, 12), low = s => s.toLowerCase();
 let all = store.get(KEY) || {}; Object.keys(all).forEach(k => { if (!all[k] || Date.now() - all[k].at > KEEP) delete all[k]; });
@@ -11,7 +12,7 @@ const save = () => store.set(KEY, all);
 
 // ctx: tables() -> the tables now, send(args) -> the database's answer, sent(answer, print), fail(answer), back() -> draws the table grid
 export function taking(ctx) {
-  let M = null, got = 0, P = null, cat = 0, find = '', pick = null, busy = false, bad = false;
+  let M = null, got = 0, P = null, cat = 0, find = '', pick = null, busy = false, bad = false, who = 0, folds = null;
   // ---------- the menu: same rules as the guest menu ----------
   const item = id => M && M.items.find(i => i.id === id), groups = (i, b) => (i.ch || []).filter(g => !g.for || g.for.includes(b)), base = (i, v) => i.ch && i.v ? v.split(', ')[0] : v;
   const addons = i => { if (!i || i.na) return []; if (i.a) return i.a; const c = M.cats.find(x => x.id === i.c); return (c && c.a) || []; };
@@ -19,7 +20,7 @@ export function taking(ctx) {
   const price = l => { const i = item(l.i); if (!i) return 0; let p = +i.p; if (i.v) { const x = i.v.find(y => y.n === base(i, l.v)); p = x ? +x.p : 0; } const xs = addons(i); return p + l.a.reduce((t, n) => t + +((xs.find(y => y.n === n) || {}).p || 0), 0); };
   const fine = l => { const i = item(l.i), xs = addons(i); return !!i && !i.off && okV(i, l.v) && l.a.every(n => xs.some(y => y.n === n)); };
   const count = () => P.lines.reduce((a, l) => a + l.q, 0), total = () => P.lines.reduce((a, l) => a + l.q * price(l), 0);
-  async function loadMenu() { const r = await rpc('get_menu', {}, 2); if (r && r.items) { M = r; got = Date.now(); bad = false; } else if (!M) bad = true; if (P) { const e = $('.op'); if (e) { side(); items(); order(); } } }
+  async function loadMenu() { const r = await rpc('get_menu', {}, 2); if (r && r.items) { M = r; got = Date.now(); bad = false; } else if (!M) bad = true; if (P) { const e = $('.op'); if (e) { side(); items(); order(); again(); } } }
   const table = () => ctx.tables().find(t => P.ses ? t.s && t.s.id === P.ses : String(t.id) === String(P.id) && !t.pick);
 
   // ---------- opening and leaving ----------
@@ -28,13 +29,13 @@ export function taking(ctx) {
     find = ''; cat = 0; closeSheet(); if (!M || Date.now() - got > 300000) loadMenu(); ctx.show();
   }
   function keep() { if (!P) return; P.at = Date.now(); if (P.lines.length || P.note) all[P.key] = P; else delete all[P.key]; save(); }
-  const leave = () => { if (!P) return; keep(); P = null; if (['opi', 'opo'].includes(sheetCls())) closeSheet(); };
+  const leave = () => { if (!P) return; keep(); P = null; if (['opi', 'opo', 'opw', 'browse'].includes(sheetCls())) closeSheet(); };
 
   // ---------- drawing ----------
   function draw(v) {
     if ($('.op', v) && v._op === P) return info(); v._op = P; v._h = null;
     v.innerHTML = `<div class="op"><div class="oph"><button class="btn sm line" data-a="opback">Back to tables</button><h2>${P.pick && !P.ses ? 'New pickup order' : `Order for ${esc(P.label)}`}</h2></div><p class="onote opn" id="opn" hidden></p>
-    <div class="opg"><nav class="opc" id="opc" aria-label="Menu sections"></nav><div class="opm"><input type="search" id="opq" placeholder="Search for an item" aria-label="Search for an item" autocomplete="off" value="${esc(find)}"><div id="opi"></div></div><aside class="opo" id="opo"></aside></div><div class="opb" id="opb"></div></div>`;
+    <div class="opg"><nav class="opc" id="opc" aria-label="Menu sections"></nav><div class="opm"><div class="opf1"><input type="search" id="opq" placeholder="Search for an item" aria-label="Search for an item" autocomplete="off" value="${esc(find)}"><button class="btn" data-a="browse">${ic('book')} Browse menu</button></div><div id="opi"></div></div><aside class="opo" id="opo"></aside></div><div class="opb" id="opb"></div></div>`;
     $('#opq').oninput = e => { find = e.target.value; items(); side(); }; side(); items(); order(); info(); scrollTo(0, 0);
   }
   // What the table is doing meanwhile. Only this line changes when other things happen, so nothing moves under the finger.
@@ -50,14 +51,20 @@ export function taking(ctx) {
     const e = $('#opc'); if (!e || !M) return; const l = cats(); if (!l.some(c => c.id === cat)) cat = l.length ? l[0].id : 0; const x = e.scrollLeft, y = e.scrollTop;
     e.innerHTML = l.map(c => { const n = inOrder(r => (item(r.i) || {}).c === c.id), on = !find.trim() && c.id === cat; return `<button data-a="opcat" data-id="${c.id}" class="${on ? 'on' : ''}" ${on ? 'aria-current="true"' : ''}><span>${esc(c.name)}</span>${n ? `<b>${n}</b>` : ''}</button>`; }).join(''); e.scrollLeft = x; e.scrollTop = y;
   }
-  const tile = i => { const n = inOrder(l => l.i === i.id), ask = i.v || i.ch, p = i.v ? Math.min(...i.v.map(v => +v.p)) : +i.p; return `<button class="opx ${n ? 'has' : ''}" data-a="opadd" data-id="${i.id}" ${i.off ? 'disabled' : ''}><span class="nm">${dot(i.t)}${i.v ? dot('veg') + dot('nonveg') : ''} ${esc(i.n)}</span><span class="pr">${i.off ? '<span class="err">Sold out</span>' : `${i.v && new Set(i.v.map(v => +v.p)).size > 1 ? 'From ' : ''}${inr(p)}${ask ? '<small>Choose</small>' : ''}`}</span>${n ? `<b class="ct">${n}</b>` : ''}</button>`; };
+  // Plus, minus and Customise, as on the guest's phone. The same control sits on the item and in the menu browser.
+  const mine = id => P.lines.filter(l => l.i === id), from = i => `${i.v && new Set(i.v.map(v => +v.p)).size > 1 ? 'From ' : ''}${inr(i.v ? Math.min(...i.v.map(v => +v.p)) : +i.p)}`;
+  const step = i => { const ls = mine(i.id), n = ls.reduce((a, l) => a + l.q, 0); return i.off ? '<span class="err">Sold out</span>' : n ? `<span class="step"><button data-a="opless" data-id="${i.id}" aria-label="One less ${esc(i.n)}">${ic('minus')}</button><b>${n}</b><button data-a="opplus" data-id="${i.id}" ${ls.length === 1 && n >= 20 ? 'disabled' : ''} aria-label="One more ${esc(i.n)}">${ic('plus')}</button></span>` : `<button class="add" data-a="opplus" data-id="${i.id}" aria-label="Add ${esc(i.n)}">Add</button>`; };
+  const tile = i => `<div class="opx ${inOrder(l => l.i === i.id) ? 'has' : ''} ${i.off ? 'off' : ''}"><button class="nm" data-a="opadd" data-id="${i.id}" ${i.off ? 'disabled' : ''}>${dot(i.t)}${i.v ? dot('veg') + dot('nonveg') : ''} ${esc(i.n)}</button><span class="pr"><span>${from(i)}</span>${i.off ? '' : `<button class="cz" data-a="opcz" data-id="${i.id}" aria-label="Customise ${esc(i.n)}">Customise</button>`}</span><span class="opst" data-ops="${i.id}">${step(i)}</span></div>`;
+  // Only the numbers change after a tap, so nothing moves under the finger.
+  function steps() { $$('[data-ops]').forEach(e => { const i = item(+e.dataset.ops); if (!i) return; const h = step(i); if (e._h !== h) { e._h = h; e.innerHTML = h; } const x = e.closest('.opx'); if (x) x.classList.toggle('has', mine(i.id).length > 0); }); const f = $('#brf'); if (f) f.innerHTML = foot(); $$('[data-opn]').forEach(e => { const n = inOrder(r => (item(r.i) || {}).c === +e.dataset.opn); e.textContent = n ? `, ${n} in this order` : ''; }); }
   function items() {
     const e = $('#opi'); if (!e) return; if (!M) { e.innerHTML = bad ? '<div class="empty"><p>The menu could not be loaded.</p><button class="btn sm" data-a="opmenu" style="margin-top:10px">Try again</button></div>' : '<p class="empty">Loading the menu</p>'; return; }
     const q = low(find.trim()), l = q ? M.items.filter(i => q.split(/\s+/).every(w => low(i.n).includes(w))) : M.items.filter(i => i.c === cat);
     e.innerHTML = l.length ? `<div class="opl">${(q ? l.slice(0, 60) : l).map(tile).join('')}</div>` : '<p class="empty">No item by that name</p>';
   }
   const straight = () => { const s = store.get('tm:now'); return s === null || s === undefined ? !!conf() : !!s; };
-  const body = () => `<div class="opol">${P.lines.length ? P.lines.map((l, n) => { const i = item(l.i), ok = !M || fine(l); return `<div class="opr ${ok ? '' : 'gone'}"><button class="grow" data-a="opedit" data-n="${n}" aria-label="Change ${esc(l.n)}"><b>${esc(i ? i.n : l.n)}</b><small>${[esc(l.v), extras(l), esc(l.t)].filter(Boolean).join(', ')}${ok ? '' : ' No longer available. Remove it to continue.'}</small><u>${ok ? (addons(i).length ? 'Add-ons or note' : 'Change or note') : ''}</u></button><span class="step"><button data-a="opq" data-n="${n}" data-d="-1" aria-label="One less ${esc(l.n)}">${ic('minus')}</button><b>${l.q}</b><button data-a="opq" data-n="${n}" data-d="1" ${l.q >= 20 ? 'disabled' : ''} aria-label="One more ${esc(l.n)}">${ic('plus')}</button></span><span class="am">${M ? inr(l.q * price(l)) : ''}</span></div>`; }).join('') : '<p class="muted opz">Nothing yet. Tap an item to add it.</p>'}</div>
+  const row = (l, n) => { const i = item(l.i), ok = !M || fine(l); return `<div class="opr ${ok ? '' : 'gone'}"><button class="grow" data-a="opedit" data-n="${n}" aria-label="Change ${esc(l.n)}"><b>${esc(i ? i.n : l.n)}</b><small>${[esc(l.v), extras(l), esc(l.t)].filter(Boolean).join(', ')}${ok ? '' : ' No longer available. Remove it to continue.'}</small><u>${ok ? (addons(i).length ? 'Add-ons or note' : 'Change or note') : ''}</u></button><span class="step"><button data-a="opq" data-n="${n}" data-d="-1" aria-label="One less ${esc(l.n)}">${ic('minus')}</button><b>${l.q}</b><button data-a="opq" data-n="${n}" data-d="1" ${l.q >= 20 ? 'disabled' : ''} aria-label="One more ${esc(l.n)}">${ic('plus')}</button></span><span class="am">${M ? inr(l.q * price(l)) : ''}</span></div>`; };
+  const body = () => `<div class="opol">${P.lines.length ? P.lines.map(row).join('') : '<p class="muted opz">Nothing yet. Tap an item to add it.</p>'}</div>
     <label class="opt1">Note for the whole order<textarea id="opt" rows="2" maxlength="300" placeholder="For example: serve the chai first">${esc(P.note)}</textarea></label>
     <label class="ck"><input type="checkbox" id="ops" ${straight() ? 'checked' : ''}> Start making it right away</label><p class="muted ops">${straight() ? `It goes straight to Being made${conf() ? ' and the kitchen slip prints here' : ''}.` : 'The waiter screens ring until someone accepts it.'}</p>
     <div class="ln t"><span>Total</span><span>${M ? inr(total()) : ''}</span></div><button class="btn wide go" data-a="opsend" ${P.lines.length && M && !busy ? '' : 'disabled'}>${busy ? 'Sending' : `Send order${P.lines.length ? `, ${count()} item${count() === 1 ? '' : 's'}` : ''}`}</button>${P.lines.length && !busy ? '<button class="link" data-a="opclear">Clear this order</button>' : ''}`;
@@ -66,17 +73,40 @@ export function taking(ctx) {
     const e = $('#opo'); if (!e || !P) return; const big = wide.matches;
     if (big) { if (sheetCls() === 'opo') closeSheet(); const s = $('.opol', e), y = s ? s.scrollTop : 0; e.innerHTML = `<h3>Order</h3>${body()}`; const z = $('.opol', e); z.scrollTop = P.end ? z.scrollHeight : y; P.end = 0; } else e.innerHTML = '';
     if (!big && sheetCls() === 'opo') { sheet(`<h2 class="sheet-h">Order for ${esc(P.label)}</h2>${body()}`, { cls: 'opo' }); }
-    $('#opb').innerHTML = big || !P.lines.length ? '' : `<button class="btn wide go" data-a="opsee"><span>${count()} item${count() === 1 ? '' : 's'}, ${M ? inr(total()) : ''}</span><span>Check and send</span></button>`; wire();
+    $('#opb').innerHTML = big ? '' : see(); wire();
   }
-  const changed = () => { P.warn = ''; keep(); order(); items(); side(); info(); };
+  const tally = () => `${count()} item${count() === 1 ? '' : 's'}, ${M ? inr(total()) : ''}`;
+  const see = () => `<button class="btn" data-a="browse" aria-label="Browse menu">${ic('book')} Menu</button>${P.lines.length ? `<button class="btn go grow" data-a="opsee"><b>Check and send</b><small>${tally()}</small></button>` : ''}`;
+  const changed = () => { P.warn = ''; keep(); order(); steps(); side(); info(); if (sheetCls() === 'opw') mine(who).length ? lines(who) : folds ? resume(folds) : closeSheet(); };
+
+  // ---------- the whole menu in one sheet, with the same plus and minus ----------
+  const foot = () => `<button class="btn wide go" data-a="opdone">${P.lines.length ? wide.matches ? `Done, ${tally()}` : `Check and send, ${tally()}` : 'Close'}</button>`;
+  function menu() {
+    if (!M || !P) return; folds = null;
+    browse(cats().map(c => { const its = M.items.filter(i => i.c === c.id); return { id: c.id, name: c.name, group: c.g, pic: c.img, color: c.color, on: !find.trim() && c.id === cat, count: `${its.length} item${its.length === 1 ? '' : 's'}<b data-opn="${c.id}"></b>`, items: its.map(i => `<li class="sl ${i.off ? 'off' : ''}"><button data-a="${i.off ? 'opno' : 'opcz'}" data-id="${i.id}" aria-label="Customise ${esc(i.n)}">${dot(i.t)}${i.v ? dot('veg') + dot('nonveg') : ''}<span>${esc(i.n)}<small>${from(i)}${i.off ? '' : ', <u>customise</u>'}</small></span></button><span data-ops="${i.id}">${step(i)}</span></li>`).join('') }; }), 'Tap a section to go there, or the arrow to add items from here.');
+    $('#sheet .panel').insertAdjacentHTML('beforeend', '<div class="brf" id="brf"></div>'); steps();
+  }
+  // Going back to the browser after choosing options, with the same sections open.
+  const hold = () => { folds = sheetCls() === 'browse' ? { o: $$('#sheet .bf[aria-expanded=true]').map(b => b.dataset.id), y: $('#sheet .panel').scrollTop } : null; };
+  function resume(f) { menu(); f.o.forEach(id => { const b = $(`#sheet .bf[data-id="${id}"]`); if (b) fold(b.dataset, b); }); $('#sheet .panel').scrollTop = f.y; }
+  const again = () => { if (sheetCls() === 'browse') { hold(); const f = folds; folds = null; resume(f); } };
+
+  // ---------- an item that is in the order in more than one way ----------
+  function lines(id) {
+    const i = item(id); if (!i) return closeSheet(); who = id;
+    sheet(`<h2 class="sheet-h">${esc(i.n)}</h2><p class="muted">Already in this order. Change one, or add another.</p><div>${P.lines.map((l, n) => l.i === id ? row(l, n) : '').join('')}</div><button class="btn wide" style="margin-top:14px" data-a="opnew" data-id="${id}">${i.v || i.ch ? 'Add another, choose options' : 'Add another with changes'}</button>${folds ? '<button class="btn wide line" style="margin-top:10px" data-a="opbk">Back to the menu</button>' : ''}`, { cls: 'opw' });
+  }
+  const plus = id => { const i = item(id), ls = mine(id); if (!i || i.off || busy) return; if (ls.length > 1) { hold(); return lines(id); } if (!ls.length) return tap(id); if (!fine(ls[0])) return toast('This is no longer available as chosen. Remove it first.', true); if (ls[0].q >= 20) return toast('20 is the most for one line. Use a second order for more.', true); ls[0].q++; changed(); };
+  const less = id => { const ls = mine(id); if (!ls.length || busy) return; if (ls.length > 1) { hold(); return lines(id); } if (--ls[0].q < 1) P.lines.splice(P.lines.indexOf(ls[0]), 1); changed(); };
+  const custom = id => { const i = item(id); if (!i || i.off || busy) return; hold(); mine(id).length ? lines(id) : ask(i); };
 
   // ---------- adding ----------
   const same = (x, y) => x.i === y.i && x.v === y.v && x.t === y.t && x.a.join('|') === y.a.join('|');
   function put(l) { const o = P.lines.find(x => same(x, l)); if (o) { if (o.q + l.q > 20) toast('20 is the most for one line. Use a second order for more.', true); o.q = Math.min(20, o.q + l.q); return; } if (P.lines.length >= 80) return toast('Send this order first, then start another.', true); P.lines.push(l); P.end = 1; }
-  function tap(id) { const i = item(id); if (!i || i.off || busy) return; if (i.v || i.ch) return ask(i); put({ i: id, n: i.n, v: '', a: [], t: '', q: 1 }); changed(); }
+  function tap(id) { const i = item(id); if (!i || i.off || busy) return; if (i.v || i.ch) { hold(); return ask(i); } put({ i: id, n: i.n, v: '', a: [], t: '', q: 1 }); changed(); }
   // One sheet for choosing options, add-ons and a note: for a new line, or for one already in the order (n).
   function ask(i, n) {
-    const l = n == null ? null : P.lines[n], b = l ? base(i, l.v) : i.v ? i.v[0].n : ''; pick = { i: i.id, n, q: l ? l.q : 1, b: i.v ? (i.v.some(v => v.n === b) ? b : i.v[0].n) : '', c: {}, a: l ? l.a.filter(x => addons(i).some(y => y.n === x)) : [] };
+    const l = n == null ? null : P.lines[n], back = sheetCls(), f0 = folds, b = l ? base(i, l.v) : i.v ? i.v[0].n : ''; pick = { i: i.id, n, q: l ? l.q : 1, b: i.v ? (i.v.some(v => v.n === b) ? b : i.v[0].n) : '', c: {}, a: l ? l.a.filter(x => addons(i).some(y => y.n === x)) : [] };
     if (l && i.ch) { const p = l.v.split(', ').slice(i.v ? 1 : 0); groups(i, pick.b).forEach((g, k) => pick.c[g.l] = p[k]); }
     const c = M.cats.find(x => x.id === i.c) || {}, drink = /chai|coffee|shake|mojito|lassi|smoothie|chocolate/i.test(c.name), hot = /^chai|hot/i.test(c.name);
     sheet(`<h2 class="sheet-h">${esc(i.n)}</h2><form id="opf" class="stack">${i.v ? `<div role="radiogroup" aria-label="Choose one">${i.v.map(v => `<label class="opp"><input type="radio" name="v" value="${esc(v.n)}" ${v.n === pick.b ? 'checked' : ''}>${dot(v.t)}<span>${esc(v.n)}</span><b>${inr(v.p)}</b></label>`).join('')}</div>` : ''}<div id="opch">${choices(i)}</div>
@@ -84,7 +114,7 @@ export function taking(ctx) {
     <div class="chips">${(drink ? ['Less sugar', 'No sugar', hot ? '' : 'Less ice'] : ['Less spicy', 'Extra spicy', 'No onion']).filter(Boolean).map(t => `<button type="button" data-a="opchip" data-t="${t}">${t}</button>`).join('')}</div><label>Note for the kitchen<input id="opnote" maxlength="120" autocomplete="off" value="${esc(l ? l.t : '')}"></label>
     <div class="opfo"><span class="step"><button type="button" data-a="oppq" data-d="-1" aria-label="One less">${ic('minus')}</button><b id="oppq">${pick.q}</b><button type="button" data-a="oppq" data-d="1" aria-label="One more">${ic('plus')}</button></span><button class="btn grow go" id="oppa"></button></div></form>`, { cls: 'opi', close: () => { pick = null; } });
     const f = $('#opf'); f.onchange = e => { if (e.target.name === 'v') { pick.b = e.target.value; $('#opch').innerHTML = choices(i); } else if (e.target.dataset.l) pick.c[e.target.dataset.l] = e.target.value; else if (e.target.name === 'x') pick.a = $$('input[name=x]:checked', f).map(x => x.value).sort(); show(); };
-    f.onsubmit = e => { e.preventDefault(); if (!pick || !P) return; const s = pick, line = { i: s.i, n: i.n, v: variant(i), a: [...s.a].sort(), t: $('#opnote').value.trim(), q: s.q }, was = s.n != null && !wide.matches; if (s.n != null) P.lines.splice(s.n, 1); put(line); if (s.n != null && P.lines[P.lines.length - 1] === line) { P.lines.pop(); P.lines.splice(s.n, 0, line); P.end = 0; } if (was) { sheet('', { cls: 'opo' }); } else closeSheet(); changed(); }; show();
+    f.onsubmit = e => { e.preventDefault(); if (!pick || !P) return; const s = pick, line = { i: s.i, n: i.n, v: variant(i), a: [...s.a].sort(), t: $('#opnote').value.trim(), q: s.q }, was = back === 'opo'; if (s.n != null) P.lines.splice(s.n, 1); put(line); if (s.n != null && P.lines[P.lines.length - 1] === line) { P.lines.pop(); P.lines.splice(s.n, 0, line); P.end = 0; } if (was) { sheet('', { cls: 'opo' }); } else if (!f0) closeSheet(); changed(); if (f0) resume(f0); }; show();
   }
   const which = g => g.o.includes(pick.c[g.l]) ? pick.c[g.l] : g.o[0], variant = i => [pick.b, ...groups(i, pick.b).map(which)].filter(Boolean).join(', ');
   const choices = i => groups(i, pick.b).map((g, k) => `<div role="radiogroup" aria-label="${esc(g.l)}"><p><b>${esc(g.l)}</b></p>${g.o.map(o => `<label class="opp"><input type="radio" name="c${k}" data-l="${esc(g.l)}" value="${esc(o)}" ${o === which(g) ? 'checked' : ''}><span>${esc(o)}</span></label>`).join('')}</div>`).join('');
@@ -107,10 +137,11 @@ export function taking(ctx) {
     delete all[me.key]; save(); if (P === me) { P = null; if (sheetCls() === 'opo') closeSheet(); } ctx.sent(r, prn && !r.dup); toast(`Order ${r.n} sent for ${r.label}`);
   }
   wide.addEventListener ? wide.addEventListener('change', () => P && order()) : wide.addListener(() => P && order());
-  return { open, draw, leave, on: () => !!P, menu: () => { got = 0; if (P) loadMenu(); }, has: t => { const d = kept(t); return !!d && d.lines.length > 0; }, acts: {
-    opback: () => { leave(); ctx.show(); }, opcat: d => { cat = +d.id; find = ''; $('#opq').value = ''; side(); items(); const t = $('.opm').getBoundingClientRect().top + scrollY - $('.bar').offsetHeight - 8; if (scrollY > t) scrollTo(0, t); }, opadd: d => tap(+d.id), opmenu: () => { bad = false; items(); loadMenu(); },
-    opq: d => { const l = P.lines[+d.n]; if (!l || busy) return; l.q += +d.d; if (l.q < 1) P.lines.splice(+d.n, 1); changed(); if (!P.lines.length && sheetCls() === 'opo') closeSheet(); }, opedit: d => { const l = P.lines[+d.n], i = l && item(l.i); if (!i || busy) return; if (!fine(l) && (i.off || !okV(i, l.v))) return toast('Remove it with the minus button.', true); ask(i, +d.n); },
-    opsee: () => { sheet('', { cls: 'opo' }); order(); }, opsend: send, opclear: (d, b) => { if (!b._s) { b._s = 1; b.textContent = 'Tap again to clear everything'; return; } P.lines = []; P.note = ''; if (!P.tried) P.req = newReq(); changed(); if (sheetCls() === 'opo') closeSheet(); },
+  const jump = id => { closeSheet(); cat = id; find = ''; $('#opq').value = ''; side(); items(); const b = $('.opc .on'), n = $('#opc'); if (b) { n.scrollLeft = b.offsetLeft - n.offsetLeft - 16; n.scrollTop = b.offsetTop - n.offsetTop - n.clientHeight / 3; } scrollTo(0, 0); };
+  return { open, draw, leave, browse: menu, jump, on: () => !!P, menu: () => { got = 0; if (P) loadMenu(); }, has: t => { const d = kept(t); return !!d && d.lines.length > 0; }, acts: {
+    opback: () => { leave(); ctx.show(); }, opcat: d => { cat = +d.id; find = ''; $('#opq').value = ''; side(); items(); const t = $('.opm').getBoundingClientRect().top + scrollY - $('.bar').offsetHeight - 8; if (scrollY > t) scrollTo(0, t); }, opadd: d => tap(+d.id), opplus: d => plus(+d.id), opless: d => less(+d.id), opcz: d => custom(+d.id), opnew: d => { const i = item(+d.id); if (i && !i.off && !busy) ask(i); }, opno: () => toast('That is sold out today', true), opbk: () => folds && resume(folds), opdone: () => { if (wide.matches || !P.lines.length) return closeSheet(); folds = null; sheet('', { cls: 'opo' }); order(); }, opmenu: () => { bad = false; items(); loadMenu(); },
+    opq: d => { const l = P.lines[+d.n]; if (!l || busy) return; l.q += +d.d; if (l.q < 1) P.lines.splice(+d.n, 1); changed(); if (!P.lines.length && sheetCls() === 'opo') closeSheet(); }, opedit: d => { const l = P.lines[+d.n], i = l && item(l.i); if (!i || busy) return; if (!fine(l) && (i.off || !okV(i, l.v))) return toast('Remove it with the minus button.', true); if (sheetCls() !== 'opw') folds = null; ask(i, +d.n); },
+    opsee: () => { folds = null; sheet('', { cls: 'opo' }); order(); }, opsend: send, opclear: (d, b) => { if (!b._s) { b._s = 1; b.textContent = 'Tap again to clear everything'; return; } P.lines = []; P.note = ''; if (!P.tried) P.req = newReq(); changed(); if (sheetCls() === 'opo') closeSheet(); },
     oppq: d => { if (!pick) return; pick.q = Math.min(20, Math.max(1, pick.q + +d.d)); show(); }, opchip: d => { const n = $('#opnote'), v = n.value.trim(); if (!low(v).includes(low(d.t))) n.value = (v ? v + ', ' : '') + d.t; },
   } };
 }
