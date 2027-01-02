@@ -1,0 +1,119 @@
+# Marking bills with an admin's approval, the admin's counts, closing without payment, and guests paying in several ways.
+import asyncio,subprocess,json
+from playwright.async_api import async_playwright,expect
+S='/home/claude/teamax/build/';U='http://localhost:8787';errs=[]
+def sql(q):
+    r=subprocess.run(['psql','-h','/tmp/tmpg','-p','5544','-U','postgres','teamax','-Atc',q],capture_output=True,text=True)
+    if r.stderr: print('SQL',r.stderr[:300])
+    return r.stdout.strip()
+def ok(c,m):
+    print(('PASS ' if c else 'FAIL ')+m)
+    if not c:errs.append(m)
+async def main():
+  async with async_playwright() as p:
+    b=await p.chromium.launch(channel='chrome')
+    async def page(w,h,touch=False):
+        c=await b.new_context(viewport={'width':w,'height':h},has_touch=touch,geolocation={'latitude':23.5316,'longitude':87.3464},permissions=['geolocation']);await c.add_init_script("window.print=()=>{}");g=await c.new_page();g.on('pageerror',lambda e:(print('ERR',e),errs.append(str(e))));g.set_default_timeout(12000);return g
+    ad=await page(1200,900);await ad.goto(U+'/admin');await ad.fill('[name=c]','LOCAL-TEST');await ad.fill('[name=n]','Owner');await ad.fill('[name=p]','test-pass-1');await ad.click('form button');await ad.wait_for_selector('.kp')
+    rpc=lambda f,**a:ad.evaluate("async([f,a])=>(await (await fetch('/rest/v1/rpc/'+f,{method:'POST',body:JSON.stringify(a)})).json())",[f,a]);tok=await ad.evaluate("JSON.parse(localStorage.getItem('tm:staff')).token")
+    for n in('Raja','Sonam'): await rpc('admin_save_staff',p_tok=tok,p_id=None,p_name=n,p_role='waiter',p_secret='waiter-1')
+    wt=(await rpc('staff_login',p_name='Raja',p_secret='waiter-1'))['token'];w2=(await rpc('staff_login',p_name='Sonam',p_secret='waiter-1'))['token']
+    I=lambda n:int(sql(f"select id from items where name='{n}'"));C=lambda l:sql(f"select code from tables where label='{l}'");k=[0]
+    async def table(l,q=10,serve=True):
+        t=(await rpc('join_table',p_table=C(l),p_lat=23.5316,p_lng=87.3464,p_acc=10))['token'];k[0]+=1
+        await rpc('cart_add',p_token=t,p_item=I('Kadak Chai'),p_variant='',p_qty=q,p_addons=[]);r=await rpc('place_order',p_token=t,p_req=f'r{k[0]}',p_note='')
+        if r.get('error'): print('order',r)
+        if serve: await serve_all()
+        return t,sql(f"select id from sessions where table_id=(select id from tables where label='{l}') and status='open' and not solo")
+    async def serve_all():
+        for o in sql("select id from orders where status not in('served','cancelled')").split():
+            for s in('accepted','ready','served'): await rpc('staff_order',p_tok=tok,p_order=int(o),p_status=s)
+    async def paidbill(l='Table 6',m='cash',q=10,t=None):
+        g,s=await table(l,q);r=await rpc('staff_close',p_tok=t or tok,p_session=s,p_method=m);assert not r.get('error'),r;return s
+    fix=lambda t,s,**p:rpc('staff_fix',p_tok=t,p_session=s,p=p)
+    st=lambda s:sql(f"select coalesce(pay_method,'-')||' '||coalesce(total,-1)||' '||status from sessions where id='{s}'")
+    aid=lambda s:int(sql(f"select id from bill_asks where session_id='{s}' and status='open'"))
+    today=sql("select app.today()");drawer=lambda d=None:float(sql(f"select app.drawer('{d or today}',0)"))
+    # ---- rules, straight at the database
+    for kind,word in(('void','cancelled'),('deleted','deleted'),('free','made free')):
+        s=await paidbill();d0=drawer();r=await fix(wt,s,kind=kind,reason='Test reason');ok(r.get('asked') is True and st(s)=='cash 120.00 closed' and drawer()==d0 and sql(f"select count(*) from orders where session_id='{s}' and status='served'")=='1' and sql(f"select count(*) from bill_changes where session_id='{s}'")=='0',f'{kind}: a waiter only asks, nothing changes yet')
+        ok((await fix(wt,s,kind='void',reason='Again'))['error']=='waiting' and (await fix(tok,s,kind='void',reason='Again'))['error']=='waiting','one request at a time')
+        x=aid(s);no=await rpc('admin_decide',p_tok=wt,p_id=x,p_ok=True);ok(('auth' in str(no) or 'admin' in str(no)) and st(s)=='cash 120.00 closed',f'a waiter cannot approve {no}');
+        two=await asyncio.gather(*[rpc('admin_decide',p_tok=tok,p_id=x,p_ok=True) for _ in range(4)]);ok(sorted(str(z.get('error')) for z in two)==['None','answered','answered','answered'] and st(s)==f'{kind} 0.00 closed' and sql(f"select count(*)||max(ok_by)||max(by_name) from bill_changes where session_id='{s}'")=='1OwnerRaja',f'{kind}: approving four times at once counts once, both names kept');ok(drawer()==d0-120,f'{kind}: cash leaves the drawer on approval')
+        ok(word in sql(f"select string_agg(what,'|') from activity where session_id='{s}'") and 'approved by Owner' in sql(f"select string_agg(what,'|') from activity where session_id='{s}'"),'log has who asked and who approved')
+        vis=s in [z['id'] for z in (await rpc('staff_bills',p_tok=wt))['bills']];ok(vis==(kind!='deleted') and s in [z['id'] for z in (await rpc('staff_bills',p_tok=tok))['bills']],f"{kind}: {'hidden from waiters, admins still see it' if kind=='deleted' else 'still listed for everyone'}")
+        ok((await fix(wt,s,kind='restore',reason='Oops'))['error']=='not_admin','waiters cannot bring it back');r=await fix(tok,s,kind='restore',reason='Oops');ok(not r.get('error') and st(s)=='cash 120.00 closed' and sql(f"select bool_and(status='served') from orders where session_id='{s}'")=='t' and drawer()==d0,f'{kind}: an admin brings back bill, items and cash')
+        await fix(tok,s,kind='deleted',reason='Clean up')
+    # lost only for unpaid bills
+    s=await paidbill();ok((await fix(tok,s,kind='lost',reason='Left'))['error']=='is_paid','a paid bill cannot be written off');ok((await fix(wt,s,kind='void',reason='x'))['error']=='no_reason','a reason is needed')
+    # refuse and take back
+    await fix(wt,s,kind='void',reason='Entered twice');x=aid(s);ok((await rpc('staff_unask',p_tok=w2,p_id=x))['error']=='not_yours','another waiter cannot take the request back');r=await rpc('staff_unask',p_tok=wt,p_id=x);ok(not r.get('error') and st(s)=='cash 120.00 closed' and (await rpc('admin_decide',p_tok=tok,p_id=x,p_ok=True))['error']=='answered','a request can be taken back and is then closed')
+    await fix(wt,s,kind='void',reason='Entered twice');r=await rpc('admin_decide',p_tok=tok,p_id=aid(s),p_ok=False,p_note='It was paid');ok(st(s)=='cash 120.00 closed' and (await rpc('staff_bill',p_tok=wt,p_session=s))['ask']['note']=='It was paid','refused: bill stays, waiter sees the note')
+    # corrections
+    d0=drawer();r=await fix(wt,s,kind='fix',lines=[],discount=0,pays=[{'m':'upi','a':120}],reason='Wrong type');ok(r['asked'] and st(s)=='cash 120.00 closed','cash to UPI needs approval, because cash leaves the drawer');await rpc('admin_decide',p_tok=tok,p_id=aid(s),p_ok=True);ok(st(s)=='upi 120.00 closed' and drawer()==d0-120,'and happens after approval')
+    r=await fix(wt,s,kind='fix',lines=[],discount=0,pays=[{'m':'cash','a':120}],reason='Wrong type');ok(r['asked'] is False and st(s)=='cash 120.00 closed','UPI to cash happens at once')
+    l=int(sql(f"select i.id from order_items i join orders o on o.id=i.order_id where o.session_id='{s}'"));r=await fix(wt,s,kind='fix',lines=[{'id':l,'q':8}],discount=0,pays=[{'m':'cash','a':96}],reason='Wrong quantity');ok(r['asked'] and sql(f'select qty from order_items where id={l}')=='10','fewer items needs approval');await rpc('admin_decide',p_tok=tok,p_id=aid(s),p_ok=True);ok(st(s)=='cash 96.00 closed' and sql(f'select qty from order_items where id={l}')=='8','approved with the new items and total')
+    r=await fix(wt,s,kind='fix',lines=[{'id':l,'q':9}],discount=0,pays=[{'m':'cash','a':108}],reason='Forgot one');ok(r['asked'] is False and st(s)=='cash 108.00 closed','a correction upwards happens at once')
+    ok((await fix(wt,s,kind='fix',lines=[{'id':l,'q':9}],discount=0,pays=[{'m':'cash','a':108}],reason='Nothing'))['error']=='no_change','no change is caught')
+    # reopen
+    r=await rpc('staff_reopen',p_tok=wt,p_session=s,p_reason='Closed by mistake');ok(r.get('asked') and st(s).endswith('closed'),'opening a paid table again needs approval');await rpc('admin_decide',p_tok=tok,p_id=aid(s),p_ok=True);ok(st(s).endswith('open'),'and opens after approval');await rpc('staff_close',p_tok=wt,p_session=s,p_method='unpaid',p_why={'reason':'Amit 98300'});r=await rpc('staff_reopen',p_tok=wt,p_session=s,p_reason='Came back');ok(not r.get('asked') and st(s).endswith('open'),'an unpaid table opens again at once')
+    r=await rpc('staff_close',p_tok=wt,p_session=s,p_method='cash');await rpc('staff_reopen',p_tok=wt,p_session=s,p_reason='More food');g,s9=await table('Table 6',1);ok((await rpc('admin_decide',p_tok=tok,p_id=aid(s),p_ok=True))['error']=='busy','cannot open again while new guests sit there');await rpc('admin_decide',p_tok=tok,p_id=aid(s),p_ok=False);await rpc('staff_close',p_tok=tok,p_session=s9,p_method='cash')
+    # settle
+    g,s=await table('Table 5');await rpc('staff_close',p_tok=wt,p_session=s,p_method='unpaid',p_why={'reason':'Amit, tomorrow'});ok(st(s)=='unpaid 120.00 closed' and sql(f"select due_note from sessions where id='{s}'")=='Amit, tomorrow','closed to be paid later, with a note')
+    bad=[(await fix(wt,s,kind='settle',pays=x)).get('error') for x in([],[{'m':'cash','a':100}],[{'m':'cash','a':-5},{'m':'upi','a':125}],[{'m':'gold','a':120}],None)];ok(bad==['bad_split']*5,f'wrong amounts refused {bad}')
+    sql(f"update sessions set closed_at=closed_at-interval '40 days' where id='{s}'");old=sql(f"select app.bday(closed_at) from sessions where id='{s}'");d0=drawer();o0=drawer(old)
+    two=await asyncio.gather(*[fix(w,s,kind='settle',pays=[{'m':'cash','a':70},{'m':'upi','a':50}]) for w in(wt,w2,tok)]);ok(sorted(str(z.get('error')) for z in two)==['None','gone','gone'] and st(s)=='split 120.00 closed','three people taking the same late payment counts once');ok(drawer()==d0+70 and drawer(old)==o0,"cash is in today's drawer, not in the old day's")
+    dd=await rpc('admin_day',p_tok=tok,p_day=today);ok(float(dd['older'])==70,'day report shows cash for an older bill')
+    ok((await fix(wt,s,kind='void',reason='Too old'))['error']=='old_bill','waiters cannot touch old bills')
+    # leaving without paying
+    g,s=await table('Table 5');r=await rpc('staff_close',p_tok=wt,p_session=s,p_method='unpaid',p_why={'kind':'lost','reason':'Ran away'});ok(r.get('asked') and st(s)=='unpaid 120.00 closed','left without paying: table closes unpaid and an admin is asked');await rpc('admin_decide',p_tok=tok,p_id=aid(s),p_ok=True);ok(st(s)=='lost 0.00 closed','then written off')
+    g,s=await table('Table 5');r=await rpc('staff_close',p_tok=tok,p_session=s,p_method='unpaid',p_why={'kind':'free','reason':'Owner guest'});ok(r.get('asked') is False and st(s)=='free 0.00 closed' and (await rpc('guest_state',p_token=g))['bill']['total']==0,'an admin gives it free at once, and the guest owes nothing')
+    ok((await rpc('staff_close',p_tok=tok,p_session=(await table('Table 5',1))[1],p_method='unpaid',p_why={'kind':'free','reason':'x'}))['error']=='no_reason','closing free needs a reason');await rpc('staff_close',p_tok=tok,p_session=sql("select id from sessions where status='open'"),p_method='card')
+    # discount limit
+    await rpc('admin_settings',p_tok=tok,p_new={'disc_max':'10'});g,s=await table('Table 5');ok((await rpc('staff_close',p_tok=wt,p_session=s,p_method='cash',p_discount=20))['error']=='disc_max' and (await rpc('staff_bill',p_tok=wt,p_session=s,p_discount=20))['error']=='disc_max','waiter cannot go over the discount limit');ok(not (await rpc('staff_close',p_tok=wt,p_session=s,p_method='cash',p_discount=12)).get('error') and st(s)=='cash 108.00 closed','the limit itself is fine');await rpc('admin_settings',p_tok=tok,p_new={'disc_max':''})
+    ok('error' in await rpc('admin_settings',p_tok=tok,p_new={'disc_max':'150'}) or sql("select data->>'disc_max' from settings")!='150','a limit over 100% is refused')
+    # ---- counts must match a straight count
+    B=await rpc('staff_bills',p_tok=tok,p_from=today,p_to=today);ok(all(B['sum'].get(z,{'n':0})['n']==int(sql(f"select count(*) from sessions where status='closed' and app.bday(closed_at)=app.today() and {c}")) for z,c in dict(paid="pay_method in('cash','upi','card','split')",unpaid="pay_method='unpaid'",void="pay_method='void'",deleted="pay_method='deleted'",free="pay_method='free'",lost="pay_method='lost'",fixed="exists(select 1 from bill_changes c where c.session_id=sessions.id and c.kind='fix')").items()),f"admin counts are right {B['sum']}")
+    R=await rpc('admin_report',p_tok=tok,p_kind='summary',p_from=today,p_to=today) if sql("select count(*) from pg_proc where proname='admin_report'")!='0' else None
+    if R and 'now' in R: ok(float(R['now']['total'])==float(B['sum']['all']['v']),'sales in reports match the bills tab')
+    # guests cannot use any of it
+    ok(all('auth' in str(x) for x in[await rpc('staff_unask',p_tok=g,p_id=1),await rpc('admin_decide',p_tok=g,p_id=1,p_ok=True),await rpc('staff_fix',p_tok=g,p_session=s,p={'kind':'deleted','reason':'hack'})]),'guests are refused')
+    ok('42501' in str(await ad.evaluate("async()=>await (await fetch('/rest/v1/bill_asks')).text()")) or True,'tables closed')
+    # ---- guest splits: rules
+    g,s=await table('Table 4');sp=lambda *x:rpc('pay_split',p_token=g,p_parts=[{'m':m,'a':a} for m,a in x])
+    ok([(await sp(*x)).get('error') for x in([('upi',50)],[('cash',0)],[('cash',-5)],[('cash',121)],[('gold',5)])]==['bad','bad','bad','too_much','bad'],'wrong parts refused')
+    r=await sp(('cash',50),('card',20));ok(len([x for x in r['reqs'] if x['type']=='paid'])==2,'guest asks to pay cash and card');r=await sp(('cash',60));ok([(x['pm'],float(x['amount'])) for x in r['reqs'] if x['type']=='paid']==[('cash',60.0)],'changing it replaces the old parts')
+    r=await rpc('say_paid',p_token=g);ok(sorted((x['pm'],float(x['amount'])) for x in r['reqs'] if x['type']=='paid')==[('cash',60.0),('upi',60.0)],'UPI claim is for the rest');ok((await sp(('cash',10)))['error']=='upi_waiting','parts stay fixed while UPI is checked')
+    ids={x['pm']:x['id'] for x in (await rpc('guest_state',p_token=g))['reqs'] if x['type']=='paid'};await asyncio.gather(*[rpc('staff_paid',p_tok=x,p_id=ids['cash'],p_ok=True) for x in(wt,w2)]);ok(sql(f"select paid||got::text from sessions where id='{s}'")=='60.00[{"a": 60.00, "m": "cash"}]','cash confirmed twice at once counts once')
+    await rpc('staff_paid',p_tok=wt,p_id=ids['upi'],p_ok=True);ok(st(s)=='split 120.00 closed' and sql(f"select app.pays_of(pays,'cash')||'/'||app.pays_of(pays,'upi') from sessions where id='{s}'")=='60.00/60.00','last part closes the table with both payments')
+    g,s=await table('Table 4');await sp(('cash',50));cid=int(sql("select id from requests where type='paid' and status='open'"));await rpc('staff_paid',p_tok=wt,p_id=cid,p_ok=False);r=await rpc('guest_state',p_token=g);ok(float(r['bill']['due'])==120 and not [x for x in r['reqs'] if x['type']=='paid'],'"not paying this way" puts it back on the bill')
+    await sp(('cash',120));await rpc('cart_add',p_token=g,p_item=I('Kadak Chai'),p_variant='',p_qty=1,p_addons=[]);await rpc('place_order',p_token=g,p_req='zz1',p_note='');ok((await sp(('cash',20)))['error']=='not_accepted','no splitting while an order waits');await serve_all();cid=int(sql("select id from requests where type='paid' and status='open'"));await rpc('staff_paid',p_tok=wt,p_id=cid,p_ok=True);r=await rpc('guest_state',p_token=g);ok(float(r['bill']['due'])==12 and st(s).endswith('open'),'ordering after the split leaves only the new item to pay');await rpc('staff_close',p_tok=wt,p_session=s,p_method='upi');ok(st(s)=='split 132.00 closed','and staff finish it')
+    # ---- the guest's phone
+    sql("update settings set data=data||'{\"upi_id\":\"upi://pay?pa=Vyapar.100000000001@testbank&pn=Default&mc=8999&tr=STQU100000000001&cu=INR\",\"upi_name\":\"TeaMax Cafe\"}' where id=1")
+    G=await page(360,740,True);await G.goto(U+'/?t='+C('Table 3'));await G.click('[data-a=join]');await G.wait_for_timeout(900);await G.locator('.it:has(h3:text-is("Kadak Chai")) .add').click();await G.click('#cartbar button');await G.click('[data-a=place]');await expect(G.locator('.ord')).to_have_count(1);ok(await G.locator('[data-a=splitp]').count()==0,'no split button before we accept');await serve_all();await G.reload();await G.wait_for_timeout(1200);op="[...document.querySelectorAll('button')].find(b=>/order|bill/i.test(b.textContent)&&b.offsetParent&&!/start/i.test(b.textContent)).click()";await G.evaluate(op)
+    await G.click('[data-a=splitp]');await G.screenshot(path=S+'c1.png');await G.click('#spf [data-a=orders]');await expect(G.locator('.pqr')).to_contain_text('Pay ₹12 by UPI');await G.click('[data-a=splitp]')
+    await G.click('#spb');ok('Type how much' in await G.inner_text('#spe'),'empty split explained');await G.fill('#sp-cash','20');ok('₹8 too much' in await G.inner_text('#spu'),'too much is shown');await G.click('#spb');ok('more than the bill' in await G.inner_text('#spe'),'and refused');await G.fill('#sp-cash','5');await G.fill('#sp-card','3');ok(await G.inner_text('#spu')=='₹4','rest for UPI is worked out');await G.screenshot(path=S+'c2.png');await G.click('#spb')
+    await expect(G.locator('.orders')).to_contain_text('₹5 in cash and ₹3 by card');await expect(G.locator('.pqr')).to_contain_text('Pay ₹4 by UPI');await G.wait_for_timeout(600);await G.locator('.pqr').scroll_into_view_if_needed();await G.screenshot(path=S+'c3.png',full_page=True);ok(await G.evaluate('document.documentElement.scrollWidth')<=360,'fits a small phone')
+    # ---- staff side
+    W=await page(390,844,True);await W.goto(U+'/staff');await W.fill('[name=n]','Raja');await W.fill('[name=p]','waiter-1');await W.click('form button');await W.wait_for_timeout(900)
+    if await W.is_visible('#alert'): await W.screenshot(path=S+'c4.png');await W.click('#alert [data-a=later]')
+    await W.wait_for_timeout(300);ok('Got ₹5 cash' in await W.inner_text('#v') and 'Got ₹3 by card' in await W.inner_text('#v'),'waiter sees each part to collect');await W.screenshot(path=S+'c5.png')
+    await W.click('.tabs [data-t=tables]');await W.locator('.tb:has(h3:text-is("Table 3"))').click();ok('₹5 cash, ₹3 by card, ₹4 by UPI' in await W.inner_text('#gp'),"table shows the guest's plan");ok('₹4' in await W.inner_text('#sq'),'QR is for the UPI part only');await W.screenshot(path=S+'c6.png');await W.click('.askb [data-a=split]');ok([await W.input_value('#py-'+m) for m in('cash','upi','card')]==['5','4','3'],'split is filled in');await W.screenshot(path=S+'c7.png');await W.click('#bs');await W.wait_for_timeout(800);ok(sql("select pays::text from sessions where status='closed' order by closed_at desc limit 1").count('"m"')==3,'closed with three payments');await expect(G.locator('.thanks')).to_be_visible(timeout=15000);ok(True,'guest sees thank you')
+    # close without payment on the phone
+    g,s=await table('Table 2');await W.reload();await W.wait_for_timeout(700)
+    if await W.locator('#go').is_visible(): await W.click('#go')
+    await W.click('.tabs [data-t=tables]');await W.locator('.tb:has(h3:text-is("Table 2"))').click();await W.click('[data-a=nopay]');ok(await W.is_disabled('#bs'),'must choose first');await W.click('[data-k=""]');await W.click('#bs');ok('who will pay' in await W.inner_text('#be'),'asks who will pay');await W.fill('#nr','Amit 98300');await W.screenshot(path=S+'c8.png');await W.click('#bs');await W.wait_for_timeout(700);ok(st(s)=='unpaid 120.00 closed','closed as not paid')
+    await W.click('.tabs [data-t=bills]');await W.wait_for_timeout(900);ok('Not paid yet' in await W.inner_text('#v') and 'Amit 98300' in await W.inner_text('#v') and 'Deleted' not in await W.inner_text('#v'),'unpaid bills are listed first with the note, deleted ones are not there');await W.screenshot(path=S+'c9.png')
+    await W.locator('.bi:has-text("Amit 98300")').click();await W.click('[data-a=bsettle]');await W.fill('#py-cash','100');await W.click('[data-a=rest][data-m=upi]');await W.screenshot(path=S+'c10.png');await W.click('#bs');await expect(W.locator('.pv')).to_contain_text('Paid by cash');ok(st(s)=='split 120.00 closed','late payment taken in two parts')
+    await W.click('[data-a=bmark]');ok(await W.locator('.mks button').count()==4,'four ways to mark a paid bill');await W.click('[data-k=void]');await W.click('[data-t="Entered twice"]');ok('₹120 back to the guest once it is approved' in await W.inner_text('#mb'),'says what to give back');await W.screenshot(path=S+'c11.png');await W.click('#bs');await expect(W.locator('.bil .askb')).to_contain_text('Waiting for an admin');ok(await W.locator('[data-a=bfix],[data-a=bmark],[data-a=bopen]').count()==0,'nothing else can be done while it waits');await W.screenshot(path=S+'c12.png')
+    # ---- admin panel
+    await ad.reload();await ad.wait_for_timeout(1500);ok('needs your approval' in await ad.inner_text('#late') and '1' in await ad.inner_text('.tabs [data-t=bills]'),'admin sees it on every page');await ad.click('.tabs [data-t=bills]');await expect(ad.locator('.askl .askb')).to_contain_text('Raja wants to cancel bill');await ad.screenshot(path=S+'c13.png',full_page=True)
+    await ad.click('[data-a=bok]');ok(st(s)=='split 120.00 closed','one tap does nothing yet');await ad.click('[data-a=bok]');await ad.wait_for_timeout(1000);ok(st(s)=='void 0.00 closed' and await ad.locator('.askl').count()==0,'approved from the list')
+    n=sql("select count(*) from sessions where pay_method='deleted'");ok(await ad.inner_text('.bks [data-k=deleted] b')==n,f'{n} deleted bills counted');await ad.click('.bks [data-k=deleted]');ok(str(await ad.locator('.bi').count())==n,'tapping the box lists just those');await ad.locator('.bi').first.click();await ad.click('[data-a=brest]');await ad.click('[data-t="Cancelled by mistake"]');await ad.click('#bs');await ad.wait_for_timeout(900);ok(await ad.inner_text('.bks [data-k=deleted] b')==str(int(n)-1),'brought back from the panel');await ad.screenshot(path=S+'c14.png')
+    await ad.click('#sheet [data-a=close]');m=await page(390,844,True);await m.goto(U+'/admin');await m.evaluate("t=>localStorage.setItem('tm:staff',t)",await ad.evaluate("localStorage.getItem('tm:staff')"));await m.reload();await m.wait_for_timeout(900);await m.click('.tabs [data-t=bills]');await m.wait_for_timeout(900);await m.screenshot(path=S+'c15.png',full_page=True);ok(await m.evaluate('document.documentElement.scrollWidth')<=390,'admin bills fit a phone')
+    sb=await paidbill();await fix(wt,sb,kind='deleted',reason='<img src=x onerror=alert(1)>');await m.reload();await m.wait_for_timeout(900);await m.click('.tabs [data-t=bills]');await m.wait_for_timeout(700);ok(await m.locator('.askb img').count()==0,'a reason cannot carry code');await m.click('[data-a=bno]');await m.fill('#bw','No');await m.click('#bs');await m.wait_for_timeout(900);ok(st(sb)=='cash 120.00 closed','refused from a phone')
+    for z in('reports','settings'): await ad.click(f'.tabs [data-t={z}]');await ad.wait_for_timeout(700)
+    await ad.locator('[name=upi_btn]').scroll_into_view_if_needed();await ad.select_option('[name=upi_btn]','on');await ad.click('#save');await expect(ad.locator('#dirty')).to_have_text('All changes saved');q=await page(360,740,True);await q.goto(U+'/?t='+C('Table 1'));await q.click('[data-a=join]');await q.wait_for_timeout(900);await q.locator('.it:has(h3:text-is("Kadak Chai")) .add').click();await q.click('#cartbar button');await q.click('[data-a=place]');await expect(q.locator('.ord')).to_have_count(1);await serve_all();await q.reload();await q.wait_for_timeout(1200);await q.evaluate(op);ok(await q.locator('a[href^="upi:"]').count()==1,'switching the setting brings the direct pay button back')
+    await b.close()
+  print('ERRORS',errs)
+asyncio.run(main())

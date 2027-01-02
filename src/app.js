@@ -272,19 +272,52 @@ const STAT = { new: ['Sent', 'Waiting for our staff to confirm'], accepted: ['Be
 const STATP = { ready: ['Ready to collect', 'Come to the counter and show your number'], served: ['Collected', 'Enjoy!'] }, stat = s => st.pickup && STATP[s] || STAT[s];
 const openOrders = () => { sheet('', { cls: 'orders' }); drawOrders(); };
 const reqOf = t => st.reqs.find(r => r.type === t);
-// Paying: the guest's own UPI app opens with the amount filled in. Only our staff can see that the money came, so they confirm it.
+// Paying. Only our staff can see that money came, so they confirm every part. The guest can give some in cash or by card: that part is
+// collected at the table, and the UPI code always shows what is left after it.
 let payOpen = false, payQr = {};
+const claims = () => st.reqs.filter(r => r.type === 'paid'), HOW = { cash: 'in cash', card: 'by card', upi: 'by UPI' }, r2 = n => Math.round(n * 100) / 100;
+const upiPart = () => r2(Math.max(0, +st.bill.due - claims().filter(r => r.pm !== 'upi').reduce((a, r) => a + +r.amount, 0)));
 function payBox(act) {
-  const b = st.bill, c = M.cafe, due = +b.due, link = payLink(c, due, st.label), wait = st.orders.some(o => o.status === 'new'), claim = reqOf('paid');
-  const got = +b.paid > 0 ? `<div class="sum"><span>Paid by UPI</span><span>- ${inr(b.paid)}</span></div><div class="sum tot"><span>Left to pay</span><span>${inr(due)}</span></div>` : '';
+  const b = st.bill, c = M.cafe, due = +b.due, cl = claims(), hand = cl.filter(r => r.pm !== 'upi'), claim = cl.find(r => r.pm === 'upi'), part = upiPart(), link = payLink(c, part || due, st.label), wait = st.orders.some(o => o.status === 'new');
+  const got = +b.paid > 0 ? `${(b.got || []).map(p => `<div class="sum"><span>Paid ${HOW[p.m]}</span><span>- ${inr(p.a)}</span></div>`).join('')}<div class="sum tot"><span>Left to pay</span><span>${inr(due)}</span></div>` : '';
   if (!(b.total > 0)) return ''; if (due <= 0) return `${got}<p class="okp"><b>Payment received. Thank you!</b></p>`;
-  if (claim) return `${got}<p class="okp"><b>We're checking your payment of ${esc(claim.note)}.</b><br>Please keep your payment screen ready to show our staff.</p>`;
   let h = '';
-  if (link && !wait) { if (payOpen && !payQr[link]) qrSvg(link).then(s => { payQr = { [link]: s }; if (sheetCls() === 'orders') drawOrders(); }).catch(() => {});
-    h = `<a class="btn wide go" href="${esc(link)}">Pay ${inr(due)} by UPI</a><button class="btn wide line" data-a="saypaid">I've paid, tell the staff</button><button class="link" data-a="payqr" aria-expanded="${payOpen}">${payOpen ? 'Hide the QR code' : 'App not opening? Use a QR code'}</button>${payOpen ? `<div class="pqr">${payQr[link] || '<div style="height:220px"></div>'}<p><b>${inr(due)}</b> to ${esc(c.upi_name || c.name)}</p><p class="muted">A friend can scan this. On this phone, take a screenshot, then open it from the gallery in your UPI app.</p><button class="btn sm line" data-a="copyupi">Copy UPI ID</button></div>` : ''}`; }
-  else if (link) h = '<p class="muted">You can pay here as soon as we accept your order.</p>';
-  const ask = st.pickup ? `<p>${link ? 'Or pay' : '<b>Pay'} at the counter when you collect.${link ? '' : '</b>'}</p>` : reqOf('bill') ? `<p><b>We're bringing your bill.</b> ${esc(reqOf('bill').note)}</p>` : `<p>${link ? 'Or pay our staff at the table:' : `Ready to pay? Pick how, and we'll bring the bill.${act ? ' Some items are still on the way.' : ''}`}</p><div class="chips">${(link ? ['Cash', 'Card'] : ['UPI', 'Cash', 'Card']).map(p => `<button data-a="bill" data-p="${p}">${p}</button>`).join('')}</div>`;
-  return got + h + ask;
+  if (hand.length) h += `<div class="okp"><p><b>${hand.map(r => `${inr(r.amount)} ${HOW[r.pm]}`).join(' and ')}</b><br>${st.pickup ? 'Please pay this at the counter.' : 'Our staff will collect this at your table.'}</p>${claim ? '' : '<button class="link" data-a="splitp">Change how you pay</button>'}</div>`;
+  if (claim) return `${got}${h}<p class="okp"><b>We're checking your payment of ${inr(claim.amount)} by UPI.</b><br>Please keep your payment screen ready to show our staff.</p>`;
+  if (!part) return got + h;
+  // A shop's printed counter QR (its reference starts with STQ) is only accepted when scanned. UPI apps refuse it when a website opens them, so those guests get the QR first and no button that fails. An admin can switch the button on once the bank allows it.
+  const only = c.upi_btn !== 'on' && /^STQ/i.test((upi(c) || {}).tr || ''), show = only || payOpen;
+  if (link && !wait) { if (show && !payQr[link]) qrSvg(link).then(s => { payQr = { [link]: s }; if (sheetCls() === 'orders') drawOrders(); }).catch(() => {});
+    const qr = payQr[link] || '<div style="height:220px"></div>', done = `<button class="btn wide line" data-a="saypaid">I've paid ${inr(part)}, tell the staff</button>`;
+    h += only ? `<div class="pqr"><h3>Pay ${inr(part)} by UPI</h3>${qr}<p class="muted">${esc(c.upi_name || c.name)}</p><button class="btn wide go" data-a="saveqr">Save QR code</button><ol class="pst"><li>Save the QR code to this phone.</li><li>Open your UPI app and tap Scan.</li><li>Choose the picture from your gallery and pay.</li></ol><p class="muted">Or let a friend scan it from your screen.</p></div>${done}`
+      : `<a class="btn wide go" href="${esc(link)}">Pay ${inr(part)} by UPI</a>${done}<button class="link" data-a="payqr" aria-expanded="${payOpen}">${payOpen ? 'Hide the QR code' : 'App not opening? Use a QR code'}</button>${payOpen ? `<div class="pqr">${qr}<p><b>${inr(part)}</b> to ${esc(c.upi_name || c.name)}</p><p class="muted">A friend can scan this. On this phone, save it, then open it from the gallery in your UPI app.</p><button class="btn sm line" data-a="saveqr">Save QR code</button> <button class="btn sm line" data-a="copyupi">Copy UPI ID</button></div>` : ''}`; }
+  else if (link) h += '<p class="muted">You can pay here as soon as we accept your order.</p>';
+  const split = wait || hand.length ? '' : `<button class="btn wide line" data-a="splitp">Split between ${link ? 'UPI, cash and card' : 'cash and card'}</button>`;
+  const ask = hand.length ? '' : st.pickup ? `<p>${link ? 'Or pay' : '<b>Pay'} at the counter when you collect.${link ? '' : '</b>'}</p>` : reqOf('bill') ? `<p><b>We're bringing your bill.</b> ${esc(reqOf('bill').note)}</p>` : `<p>${link ? 'Or pay our staff at the table:' : `Ready to pay? Pick how, and we'll bring the bill.${act ? ' Some items are still on the way.' : ''}`}</p><div class="chips">${(link ? ['Cash', 'Card'] : ['UPI', 'Cash', 'Card']).map(p => `<button data-a="bill" data-p="${p}">${p}</button>`).join('')}</div>`;
+  return got + h + split + ask;
+}
+// Splitting: the guest types the cash and card parts, and the rest is for UPI.
+function splitPay() {
+  const c = M.cafe, due = +st.bill.due, link = !!payLink(c, due, st.label), old = claims().filter(r => r.pm !== 'upi'), v = m => { const r = old.find(x => x.pm === m); return r ? +r.amount : ''; };
+  const row = (m, l) => `<div class="spr"><label for="sp-${m}">${l}</label><span>₹</span><input id="sp-${m}" data-m="${m}" inputmode="decimal" maxlength="9" placeholder="0" autocomplete="off" value="${v(m)}"></div>`;
+  sheet(`<h2 class="sheet-h">Split the payment</h2><form id="spf" class="stack" novalidate><div class="sum tot"><span>To pay</span><span>${inr(due)}</span></div>${row('cash', 'Cash')}${row('card', 'Card')}<div class="spr"><b>${link ? 'UPI, the rest' : 'Left over'}</b><b id="spu"></b></div><p class="err" id="spe" role="alert"></p><button class="btn wide" id="spb">Pay this way</button>${old.length ? '<button type="button" class="btn wide line" data-a="nosplit">Pay all of it by UPI instead</button>' : ''}<button type="button" class="link" data-a="orders">Back to the bill</button></form>`, { cls: 'splitp' });
+  const num = e => r2(+String(e.value).replace(/[^\d.]/g, '') || 0), read = () => $$('#spf input').map(e => ({ m: e.dataset.m, a: num(e) })).filter(p => p.a > 0);
+  const calc = () => { const rest = r2(due - read().reduce((a, p) => a + p.a, 0)); $('#spu').textContent = rest < 0 ? `${inr(-rest)} too much` : inr(rest); $('#spu').className = rest < 0 || (!link && rest) ? 'err' : ''; $('#spe').textContent = ''; return rest; }; calc();
+  $('#spf').oninput = calc; $('#spf').onsubmit = async e => { e.preventDefault(); const p = read(), rest = calc(), bad = t => $('#spe').textContent = t; if (!p.length) return bad('Type how much you will pay in cash or by card.'); if (rest < 0) return bad(`That is more than the bill. You have ${inr(due)} to pay.`); if (!link && rest) return bad('The parts must add up to the whole bill.'); planPay(p, $('#spb')); };
+}
+async function planPay(p, b) {
+  b.disabled = true; muts++; const r = await rpc('pay_split', { p_token: tok, p_parts: p }, 1); muts++;
+  if (r.error) { b.disabled = false; const t = { not_accepted: 'Please wait until we accept your last order.', upi_waiting: 'We are still checking your UPI payment. Please wait a moment.', too_much: `The bill is now ${inr(r.due)}. Please check the amounts.` }[r.error]; if (!t) return fail(r); if (r.error !== 'not_accepted') refresh(); return $('#spe') ? $('#spe').textContent = t : toast(t, true); }
+  apply(r); openOrders(); toast(p.length ? 'Our staff have been told' : 'You can pay all of it by UPI');
+}
+// The QR as a picture with the amount under it. iPhones only put it in Photos through the share sheet.
+async function saveQr() {
+  const c = M.cafe, v = Object.values(payQr)[0], due = inr(upiPart()), i = new Image(), z = 720; if (!v) throw new Error('qr');
+  i.src = 'data:image/svg+xml,' + encodeURIComponent(v.replace('<svg', `<svg xmlns="http://www.w3.org/2000/svg" width="${z}" height="${z}"`)); await i.decode();
+  const k = document.createElement('canvas'); k.width = 800; k.height = 940; const g = k.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 800, 940); g.drawImage(i, 40, 30, z, z); g.fillStyle = '#000'; g.textAlign = 'center'; g.font = '700 64px Outfit, sans-serif'; g.fillText(due, 400, 825); g.font = '500 36px Outfit, sans-serif'; g.fillText(c.upi_name || c.name || '', 400, 885);
+  const blob = await new Promise(r => k.toBlob(r, 'image/png')), name = 'TeaMax-pay.png';
+  if (/iPhone|iPad|Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1 && navigator.canShare) { const f = new File([blob], name, { type: 'image/png' }); if (navigator.canShare({ files: [f] })) return navigator.share({ files: [f] }); }
+  const u = URL.createObjectURL(blob), a = document.createElement('a'); a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000); toast('QR code saved. Open it in your UPI app.');
 }
 function drawOrders() {
   if (!st.orders.length) return sheet(`<h2 class="sheet-h">Orders and bill</h2><div class="stack"><p>You haven't ordered yet. Once you do, you can follow it here.</p><button class="btn wide" data-a="close">Browse the menu</button></div>`, { cls: 'orders' });
@@ -317,7 +350,7 @@ function thanks() {
   if (sheetCls() === 'thanks') return; const c = M.cafe, some = st.orders.some(o => o.status !== 'cancelled'), ig = (c.instagram || '').replace(/^@/, ''); $('#cartbar').hidden = true; $('#dock').hidden = true;
   const b = st.bill, gr = /^https:/.test(c.review_url || '') ? c.review_url : '';
   sheet(`${mark0()}<div class="stack"><div style="text-align:center"><h2 class="sheet-h">${some ? 'Thank you for coming!' : st.pickup ? 'This order has been closed' : 'This table has been closed'}</h2>${some ? '' : '<p>Scan the QR code again to start a new order.</p>'}</div>
-  ${some ? `<div class="total"><div class="sum"><span>Items</span><span>${inr(b.sub)}</span></div>${+b.discount ? `<div class="sum"><span>Discount</span><span>- ${inr(b.discount)}</span></div>` : ''}${+b.tax ? `<div class="sum"><span>${esc(c.tax_label || 'Tax')} ${+b.tax_pct}%</span><span>${inr(b.tax)}</span></div>` : ''}<div class="sum tot"><span>${{ cash: 'Paid in cash', upi: 'Paid by UPI', card: 'Paid by card', split: 'Paid by ' + (st.pays || []).map(p => `${{ cash: 'cash', upi: 'UPI', card: 'card' }[p.m]} ${inr(p.a)}`).join(' and ') }[st.pay] || 'Total'}</span><span>${inr(b.total)}</span></div></div>
+  ${some ? `<div class="total"><div class="sum"><span>Items</span><span>${inr(b.sub)}</span></div>${+b.discount ? `<div class="sum"><span>Discount</span><span>- ${inr(b.discount)}</span></div>` : ''}${+b.tax ? `<div class="sum"><span>${esc(c.tax_label || 'Tax')} ${+b.tax_pct}%</span><span>${inr(b.tax)}</span></div>` : ''}<div class="sum tot"><span>${{ cash: 'Paid in cash', upi: 'Paid by UPI', card: 'Paid by card', split: 'Paid by ' + (st.pays || []).map(p => `${{ cash: 'cash', upi: 'UPI', card: 'card' }[p.m]} ${inr(p.a)}`).join(' and ') }[st.pay] || { free: 'On the house', unpaid: 'Still to pay' }[st.pay] || 'Total'}</span><span>${inr(b.total)}</span></div></div>
   ${gr ? `<a class="btn wide go rev" target="_blank" rel="noopener" href="${esc(gr)}">${ic('star')} Review us on Google</a>` : ''}<div id="rate" class="stack" style="text-align:center">${st.rated ? '' : rateHtml()}</div>` : ''}
   <div style="text-align:center">${ig ? `<a class="link" target="_blank" rel="noopener" href="https://instagram.com/${encodeURIComponent(ig)}">Follow @${esc(ig)} on Instagram</a><br>` : ''}<button class="link" data-a="done">Done</button></div></div>`, { cls: 'thanks', lock: true });
 }
@@ -342,7 +375,9 @@ actions({
   cancel: async (d, b) => { if (!b._s) { b._s = 1; b.textContent = 'Tap again to cancel'; return; } b.disabled = true; muts++; const r = await rpc('cancel_order', { p_token: tok, p_order: +d.id }, 1); if (r.error) { fail(r); return refresh(); } muts++; apply(r); toast('Order cancelled'); },
   again: d => { const o = st.orders.find(x => x.id === +d.id); let n = 0; o.items.forEach(i => { const m = item(i.item); if (m && valid({ item: i.item, v: i.v, a: i.a }) && i.s !== 'cancelled') { add(i.item, i.v, i.q, i.note, i.a || []); n++; } }); n ? openCart() : toast('Those items are not available right now.', true); },
   payqr: () => { payOpen = !payOpen; drawOrders(); },
+  splitp: () => splitPay(), nosplit: (d, b) => planPay([], b),
   saypaid: async (d, b) => { b.disabled = true; muts++; const r = await rpc('say_paid', { p_token: tok }, 1); muts++; if (r.error) { b.disabled = false; return r.error === 'not_accepted' ? toast('Please wait until we accept your last order.', true) : fail(r); } apply(r); toast('Our staff will check and confirm'); },
+  saveqr: async (d, b) => { b.disabled = true; try { await saveQr(); } catch (e) { if (e.name !== 'AbortError') toast('That did not work. Take a screenshot of the QR code instead.', true); } b.disabled = false; },
   copyupi: async () => { const id = upi(M.cafe).pa; try { await navigator.clipboard.writeText(id); toast('UPI ID copied'); } catch (e) { sheet(`<h2 class="sheet-h">UPI ID</h2><p style="user-select:all;-webkit-user-select:all;overflow-wrap:anywhere"><b>${esc(id)}</b></p>`, { cls: 'uid' }); } },
   bill: d => ask('bill', 'Paying by ' + d.p), ask: d => reqOf(d.t) ? toast('We already know. Coming!') : ask(d.t), askn: () => { const v = $('#askn').value.trim(); v ? ask('other', v) : $('#askn').focus(); },
   invite, share: d => navigator.share({ title: 'TeaMax Cafe', text: `Join ${st.label} at TeaMax Cafe`, url: d.u }).catch(() => {}),

@@ -7,5 +7,5 @@ self.addEventListener('push', e => {
 });
 self.addEventListener('notificationclick', e => {
   e.notification.close();
-  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(l => { const w = l.find(c => new URL(c.url).pathname === '/staff'); return w ? w.focus() : self.clients.openWindow('/staff'); }));
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(l => { const to = /^a/.test(e.notification.tag) ? '/admin' : '/staff', w = l.find(c => new URL(c.url).pathname === to); return w ? w.focus() : self.clients.openWindow(to); }));
 });

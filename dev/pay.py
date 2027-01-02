@@ -3,7 +3,7 @@ import asyncio,subprocess,json
 from urllib.parse import urlparse,parse_qs
 from playwright.async_api import async_playwright,expect
 S='/home/claude/teamax/build/';U='http://localhost:8787';errs=[];n=0
-QR='upi://pay?pa=Shop.1234@testbank&pn=Default&mc=8999&tr=STQU1234&cu=INR'
+QR='upi://pay?pa=Shop.1234@testbank&pn=Default&mc=8999&tr=SHOP1234&cu=INR'
 def sql(q): return subprocess.run(['psql','-h','/tmp/tmpg','-p','5544','-U','postgres','teamax','-Atc',q],capture_output=True,text=True).stdout.strip()
 def ok(c,m):
     global n;n+=1;print(('PASS ' if c else 'FAIL ')+m)
@@ -29,7 +29,7 @@ async def main():
     ok(await g.locator('a[href^="upi:"]').count()==0 and 'as soon as we accept' in await g.inner_text('.orders'),'no pay button until the order is accepted')
     r=await rpc('say_paid',p_token=await g.evaluate("Object.values(localStorage).map(x=>{try{return JSON.parse(x)}catch(e){}}).find(x=>typeof x=='string'&&x.length>30)||''"));ok('error' in str(r),'claim before acceptance refused')
     for c in adv('Table 1','accepted'): await c
-    a=g.locator('a[href^="upi:"]');await expect(a).to_be_visible();q=parse_qs(urlparse(await a.get_attribute('href')).query);ok(q=={'pa':['Shop.1234@testbank'],'pn':['TeaMax Cafe'],'mc':['8999'],'tr':['STQU1234'],'am':['20.00'],'cu':['INR'],'tn':['TeaMax Table 1']},f'pay link carries the shop QR details and exact amount {q}')
+    a=g.locator('a[href^="upi:"]');await expect(a).to_be_visible();q=parse_qs(urlparse(await a.get_attribute('href')).query);ok(q=={'pa':['Shop.1234@testbank'],'pn':['TeaMax Cafe'],'mc':['8999'],'tr':['SHOP1234'],'am':['20.00'],'cu':['INR'],'tn':['TeaMax Table 1']},f'pay link carries the shop QR details and exact amount {q}')
     await g.click('[data-a=payqr]');await expect(g.locator('.pqr svg.qr')).to_be_visible();await g.locator('.pqr').scroll_into_view_if_needed();await g.wait_for_timeout(200);await g.screenshot(path=S+'y1.png');await g.locator('.pqr svg.qr').screenshot(path=S+'yq.png')
     import cv2,zxingcpp;im=cv2.imread(S+'yq.png');im=cv2.copyMakeBorder(cv2.resize(im,None,fx=3,fy=3,interpolation=cv2.INTER_NEAREST),60,60,60,60,cv2.BORDER_CONSTANT,value=(255,255,255));ok(zxingcpp.read_barcodes(im)[0].text==await a.get_attribute('href'),'on-screen QR scans to the same payment')
     await g.click('[data-a=copyupi]');ok(await g.evaluate('navigator.clipboard.readText()')=='Shop.1234@testbank','copy UPI ID')
