@@ -17,20 +17,38 @@ export const lite = (navigator.deviceMemory && navigator.deviceMemory <= 2) || (
 if (lite) document.documentElement.classList.add('lite');
 
 // Returns {error:'net'} when the network fails, throws nothing. Only safe-to-repeat calls are retried.
-export async function rpc(fn, args = {}, retry = 0) {
+export async function rpc(fn, args = {}, retry = 0, ms = 15000) {
   for (let i = 0; ; i++) {
     const ctl = window.AbortController ? new AbortController() : null;
-    const t = setTimeout(() => ctl && ctl.abort(), 15000);
+    const t = setTimeout(() => ctl && ctl.abort(), ms);
     try {
       const r = await fetch(`${HOST}/rest/v1/rpc/${fn}`, { method: 'POST', headers: { apikey: KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(args), signal: ctl ? ctl.signal : undefined });
       const j = await r.json();
       if (r.ok) return j;
+      if (j && j.message && !/^[a-z_]{2,24}$/.test(j.message) && fn !== 'report_fault') fault(`${fn}: ${j.message}`, 'database');
       if (r.status < 500) return { error: (j && j.message) || 'server' };
     } catch (e) {} finally { clearTimeout(t); }
     if (i >= retry) return { error: 'net' };
     await sleep(500 * (i + 1));
   }
 }
+// ---------- telling the admin when a screen breaks ----------
+// Each problem is sent once per page load. Without internet it waits on the device.
+let screen = '', tokOf = () => null; const told = new Set(), FQ = 'tm:flt', NOISE = /ResizeObserver|Script error|extension:|Failed to fetch|NetworkError|Load failed|AbortError|aborted|NotAllowedError|play\(\)|The operation was aborted|network error|transaction was aborted due to|WebSocket/i;
+export function fault(m, src = '') { m = String(m || '').slice(0, 300); if (!screen || !m || NOISE.test(m) || told.has(m) || told.size > 12) return; told.add(m); const q = store.get(FQ) || []; if (q.length < 15) q.push({ m, src: String(src).slice(0, 300), at: Date.now() }); store.set(FQ, q); setTimeout(flush, 400); }
+let fl = false; async function flush() { if (fl || !screen) return; const q = store.get(FQ) || []; if (!q.length) return; fl = true; const s = $(`script[src*=".js?v="]`), ver = s ? s.getAttribute('src').split('v=')[1] : '', x = q[0], r = await rpc('report_fault', { p_screen: screen, p_msg: x.m, p_src: x.src, p_ver: ver, p_ua: navigator.userAgent, p_tok: tokOf() }, 0); fl = false; if (r.error === 'net') return; store.set(FQ, (store.get(FQ) || []).slice(1)); if (q.length > 1) setTimeout(flush, 1500); }
+export function watchFaults(name, tok) {
+  screen = name; if (tok) tokOf = tok; const ours = s => String(s || '').includes(location.origin);
+  const broke = () => { if ($('#brk') || $('#upd')) return; const b = document.createElement('button'); b.id = 'brk'; b.textContent = 'This screen had a problem. Tap to open it again.'; b.onclick = () => location.reload(); document.body.prepend(b); };
+  addEventListener('error', e => { if (!e.message) return; const st = e.error && e.error.stack || ''; if (!ours(e.filename) && !ours(st)) return; fault(e.message, st ? st.split('\n').slice(0, 4).join(' ') : `${e.filename}:${e.lineno}:${e.colno}`); if (!NOISE.test(e.message)) broke(); });
+  addEventListener('unhandledrejection', e => { const r = e.reason; if (!r || !r.stack || !ours(r.stack)) return; fault(r.message || String(r), r.stack.split('\n').slice(0, 4).join(' ')); });
+  setInterval(flush, 60000); addEventListener('online', () => setTimeout(flush, 3000)); setTimeout(flush, 5000);
+}
+// Bills made on the counter tablet without internet have their own series: T-101, T-102 and so on.
+export const bno = n => n >= 100000 ? 'T-' + (n - 100000) : n;
+
+// For the moment a page is being closed: the browser sends it even after the page is gone.
+export const bye = (fn, args) => { try { fetch(`${HOST}/rest/v1/rpc/${fn}`, { method: 'POST', keepalive: true, headers: { apikey: KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(args) }).catch(() => {}); } catch (e) {} };
 export async function upload(token, blob) {
   try {
     const r = await fetch(`${HOST}/functions/v1/upload-image`, { method: 'POST', headers: { apikey: KEY, 'x-staff-token': token, 'Content-Type': blob.type }, body: blob });
@@ -77,6 +95,7 @@ const P = {
   x: 'M6 6l12 12M18 6L6 18', search: 'M11 4a7 7 0 110 14 7 7 0 010-14zM16 16l4.5 4.5', plus: 'M12 5v14M5 12h14', minus: 'M5 12h14', people: 'M9 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM2.5 20c0-4 3-6 6.500-6s6.500 2 6.500 6M16 4.500a3.500 3.500 0 010 6.500M18 14c2.500.7 3.500 3 3.500 6',
   check: 'M5 12.500l4.500 4.500L19 7.500', water: 'M12 3c4 5 6 7.500 6 11a6 6 0 01-12 0c0-3.500 2-6 6-11z', fork: 'M7 3v7a2 2 0 004 0V3M9 12v9M17 3c-2 1-3 4-3 7h3zM17 10v11', clean: 'M4 20h16M7 20l2-9h6l2 9M12 3v8', chat: 'M4 5h16v11H9l-5 4z', pin: 'M12 21c5-6 7-9 7-12a7 7 0 10-14 0c0 3 2 6 7 12zM12 11.500a2.500 2.500 0 100-5 2.500 2.500 0 000 5', phone: 'M6 3h4l1.500 5-2.500 1.500a12 12 0 005.500 5.500L16 12.500l5 1.500v4c0 2-1.500 3-3 3C10 21 3 14 3 6c0-1.500 1-3 3-3z', star: 'M12 3l2.700 6 6.300.6-4.800 4.300 1.500 6.400L12 17l-5.700 3.300 1.500-6.400L3 9.600 9.300 9z', print: 'M7 9V3h10v6M7 17H4V9h16v8h-3M7 14h10v7H7z', move: 'M4 12h16M15 7l5 5-5 5', cog: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4', edit: 'M4 20l1-4L16 5l3 3L8 19z', trash: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13', chart: 'M5 20V10M12 20V4M19 20v-7', out: 'M14 4h5v16h-5M4 12h11M11 8l4 4-4 4',
 };
+export const uid = () => { const b = crypto.getRandomValues(new Uint8Array(16)); b[6] = b[6] & 15 | 64; b[8] = b[8] & 63 | 128; const h = [...b].map(x => x.toString(16).padStart(2, '0')).join(''); return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`; };
 export const ic = n => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${P[n]}"/></svg>`;
 export const dot = d => d ? `<i class="diet ${d}" role="img" aria-label="${{ veg: 'Vegetarian', egg: 'Contains egg', nonveg: 'Non-vegetarian' }[d]}"></i>` : '';
 

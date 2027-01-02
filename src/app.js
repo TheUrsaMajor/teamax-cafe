@@ -1,4 +1,4 @@
-import { $, $$, esc, inr, img, store, sleep, rpc, live, toast, clock, ic, dot, sheet, closeSheet, isOpen, sheetCls, qrSvg, LABEL, actions, lite, extras, upi, payLink } from './common.js';
+import { $, $$, esc, inr, img, store, sleep, rpc, live, toast, clock, ic, dot, sheet, closeSheet, isOpen, sheetCls, qrSvg, LABEL, actions, lite, extras, upi, payLink, watchFaults } from './common.js';
 import { browse, fold, imgCls } from './browse.js';
 
 const qs = new URLSearchParams(location.search);
@@ -94,7 +94,7 @@ function drawTop() {
   else h = `<h1>Chai, snacks and more</h1><p>Scan our QR code to order</p>`;
   if (w._h !== h) { w._h = h; w.innerHTML = h; }
   const n = $('#note'); let t = '';
-  if (M) { const open = st ? st.open : M.open; t = !open ? `We're closed right now. Orders open ${T12(c.open)} to ${T12(c.close)}.` : on(c.paused) ? 'The kitchen has paused new orders for a few minutes.' : c.announcement || ''; }
+  if (M) { const open = st ? st.open : M.open; t = !open ? `We're closed right now. Orders open ${T12(c.open)} to ${T12(c.close)}.` : M.till ? 'Our counter tablet is offline for a moment. Please order with our staff.' : on(c.paused) ? 'The kitchen has paused new orders for a few minutes.' : c.announcement || ''; }
   n.hidden = !t; n.textContent = t;
   const live = st && !st.closed, d = $('#dock'), b = $('#cartbar'), pb = $('#pals'), bb = $('#browse'); d.hidden = !live; pb.hidden = !live || st.pickup;
   if (!bb._d) { bb._d = 1; bb.innerHTML = `${ic('book')}<span>Browse menu</span>`; } bb.hidden = !M;
@@ -133,6 +133,7 @@ function apply(n) {
     const hadClaim = o.reqs.some(r => r.type === 'paid'); if (+n.bill.paid > +o.bill.paid) { toast('Payment received. Thank you!'); navigator.vibrate && navigator.vibrate(80); } else if (hadClaim && !n.closed && !n.reqs.some(r => r.type === 'paid')) toast("Our staff can't see your payment yet. Please show them your payment screen.", true);
     if (o.label !== n.label && !n.pickup) toast(`You've been moved to ${n.label}`);
   }
+  if (M && M.till !== n.till) { M.till = n.till; drawTop(); if (sheetCls() === 'cart') drawCart(); }
   if (M && n.v !== M.v) loadMenu();
   if (n.stale) return leave(true); // an old visit: start fresh instead of showing last week's bill
   net.set(['menu', 's-' + n.sid]); drawTop(); steppers();
@@ -153,7 +154,7 @@ function add(id, v = '', q = 1, note = '', a = []) {
 function setQty(l, q) {
   const { g, item: id, v, note, a } = l; mutate(() => { l.q = q; if (q < 1) st.cart = st.cart.filter(c => c !== l); }, () => { const real = String(l.id).startsWith('tmp') ? last && line(last, id, v, note, a, g) : l; return real ? rpc('cart_qty', { p_token: tok, p_line: real.id, p_qty: q }, 2) : null; });
 }
-const MSG = { net: 'No connection. Check your internet and try again.', sold_out: 'That just sold out.', paused: 'The kitchen has paused new orders for a few minutes.', shut: "We're closed right now, so the order wasn't sent.", slow_down: 'That was a lot at once. Wait a minute and try again.', too_many: 'Too many at once. Give us a minute, or wave to our staff.', closed: 'This table has been closed.', too_late: 'The kitchen has already started on it. Please talk to our staff.', empty: 'Nothing to send yet.', cart_full: 'The cart is full. Send this order first.', bad_variant: 'That option is no longer available.' };
+const MSG = { net: 'No connection. Check your internet and try again.', sold_out: 'That just sold out.', paused: 'The kitchen has paused new orders for a few minutes.', shut: "We're closed right now, so the order wasn't sent.", till: 'Our counter tablet is offline for a moment. Please order and pay with our staff. Your cart is kept.', slow_down: 'That was a lot at once. Wait a minute and try again.', too_many: 'Too many at once. Give us a minute, or wave to our staff.', closed: 'This table has been closed.', too_late: 'The kitchen has already started on it. Please talk to our staff.', empty: 'Nothing to send yet.', cart_full: 'The cart is full. Send this order first.', bad_variant: 'That option is no longer available.' };
 function fail(r) {
   if (r.error === 'no_guest') return leave(); if (r.error === 'closed') return refresh();
   if (r.error === 'geo_again') { after = after || 'cart'; return askPlace('again'); }
@@ -233,10 +234,10 @@ function drawCart() {
   const n = $('#onote'); if (n) orderNote = n.value; const foc = n && document.activeElement === n, sel = foc && n.selectionStart;
   if (!st.cart.length) return sheet(`<h2 class="sheet-h">${st.pickup ? 'Your cart' : 'Table cart'}</h2><div class="stack"><p>${st.pickup ? 'Nothing here yet. Add something from the menu.' : `Nothing here yet. Whatever anyone at ${esc(st.label)} adds shows up here, so you can send it as one order.`}</p><button class="btn wide" data-a="close">Browse the menu</button></div>`, { cls: 'cart' });
   const by = st.guests.filter(g => st.cart.some(c => c.g === g.id)), multi = !st.pickup && st.guests.filter(g => !g.s).length > 1;
-  const can = st.open && !on(M.cafe.paused) || me().s;
+  const can = st.open && !on(M.cafe.paused) && !M.till || me().s;
   sheet(`<h2 class="sheet-h">${st.pickup ? 'Your cart' : 'Table cart'}</h2>${by.map(g => `${multi ? `<p class="who">${av(g, 's')} ${esc(g.n)}${g.id === st.me ? ' (you)' : ''}</p>` : ''}${st.cart.filter(c => c.g === g.id).map(c => { const i = item(c.item), gone = !valid(c); return `<div class="line ${gone ? 'gone' : ''}"><div class="grow"><p class="nm">${i ? esc(i.n) : 'Item removed from the menu'}</p><small>${[esc(c.v), extras(c), esc(c.note)].filter(Boolean).join(', ')}${gone ? ' No longer available. Remove to continue.' : ''}</small></div><span class="step"><button data-a="lq" data-id="${c.id}" data-d="-1" aria-label="One less">${ic('minus')}</button><b>${c.q}</b><button data-a="lq" data-id="${c.id}" data-d="1" aria-label="One more">${ic('plus')}</button></span><span class="amt">${inr(c.q * priceOf(i, c.v, c.a))}</span></div>`; }).join('')}`).join('')}
   <div class="stack" style="margin-top:16px"><label>Instructions for the whole order<textarea id="onote" rows="2" maxlength="300" placeholder="For example: serve the chai first">${esc(orderNote)}</textarea></label><div class="sum tot"><span>Total</span><span>${inr(cartTotal())}</span></div>${+M.cafe.tax_pct > 0 ? `<p class="muted">${esc(M.cafe.tax_label || 'Tax')} is added on the final bill.</p>` : ''}${st.cust && askOn() ? `<p class="billto">Bill for <b>${esc(st.cust.n)}</b>${st.cust.p ? ', mobile number added' : ''} <button class="link" data-a="details">Change</button></p>` : ''}</div>
-  <div class="foot-btn"><button class="btn wide go" data-a="place" ${can && !sending ? '' : 'disabled'}>${sending ? 'Sending' : !st.open && !me().s ? "We're closed right now" : on(M.cafe.paused) && !me().s ? 'Kitchen has paused orders' : 'Place order'}</button></div>`, { cls: 'cart' });
+  <div class="foot-btn"><button class="btn wide go" data-a="place" ${can && !sending ? '' : 'disabled'}>${sending ? 'Sending' : !st.open && !me().s ? "We're closed right now" : M.till && !me().s ? 'Please order with our staff' : on(M.cafe.paused) && !me().s ? 'Kitchen has paused orders' : 'Place order'}</button></div>`, { cls: 'cart' });
   if (foc) { const m = $('#onote'); m.focus(); m.setSelectionRange(sel, sel); }
 }
 // Asked once per visit, right before the first order. The name is needed, the number is up to the guest.
@@ -396,6 +397,7 @@ net.set(['menu']); net.start();
 const ready = loadMenu();
 if (tok) rpc('guest_state', { p_token: tok }, 3).then(async r => { if (r.error === 'no_guest') return leave(); if (r.error) { toast(MSG.net, true); return; } if (!M) await ready; if (M) apply(r); });
 else ready.then(boot);
+watchFaults('guest');
 (async () => { for (;;) { await sleep(net.up ? 25000 : 6000); if (!document.hidden && tok) refresh(); } })();
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { tok && refresh(); loadMenu(); } });
 addEventListener('online', () => tok && refresh());

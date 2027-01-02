@@ -1,6 +1,6 @@
 // Taking an order on the waiter screen: it opens in place of the table grid, and nothing reaches the table until Send is tapped.
 // What has been picked is kept on this device, so an alert, another tab or a reload never loses it.
-import { $, $$, esc, inr, store, rpc, toast, ic, dot, sheet, closeSheet, sheetCls, extras } from './common.js';
+import { $, $$, esc, inr, store, toast, ic, dot, sheet, closeSheet, sheetCls, extras } from './common.js';
 import { conf } from './printer.js';
 import { browse, fold } from './browse.js';
 const KEY = 'tm:draft', KEEP = 3 * 3600e3, wide = matchMedia('(min-width:900px)');
@@ -20,7 +20,7 @@ export function taking(ctx) {
   const price = l => { const i = item(l.i); if (!i) return 0; let p = +i.p; if (i.v) { const x = i.v.find(y => y.n === base(i, l.v)); p = x ? +x.p : 0; } const xs = addons(i); return p + l.a.reduce((t, n) => t + +((xs.find(y => y.n === n) || {}).p || 0), 0); };
   const fine = l => { const i = item(l.i), xs = addons(i); return !!i && !i.off && okV(i, l.v) && l.a.every(n => xs.some(y => y.n === n)); };
   const count = () => P.lines.reduce((a, l) => a + l.q, 0), total = () => P.lines.reduce((a, l) => a + l.q * price(l), 0);
-  async function loadMenu() { const r = await rpc('get_menu', {}, 2); if (r && r.items) { M = r; got = Date.now(); bad = false; } else if (!M) bad = true; if (P) { const e = $('.op'); if (e) { side(); items(); order(); again(); } } }
+  async function loadMenu() { const r = await ctx.menu(); if (r && r.items) { M = r; got = Date.now(); bad = false; } else if (!M) bad = true; if (P) { const e = $('.op'); if (e) { side(); items(); order(); again(); } } }
   const table = () => ctx.tables().find(t => P.ses ? t.s && t.s.id === P.ses : String(t.id) === String(P.id) && !t.pick);
 
   // ---------- opening and leaving ----------
@@ -64,9 +64,10 @@ export function taking(ctx) {
   }
   const straight = () => { const s = store.get('tm:now'); return s === null || s === undefined ? !!conf() : !!s; };
   const row = (l, n) => { const i = item(l.i), ok = !M || fine(l); return `<div class="opr ${ok ? '' : 'gone'}"><button class="grow" data-a="opedit" data-n="${n}" aria-label="Change ${esc(l.n)}"><b>${esc(i ? i.n : l.n)}</b><small>${[esc(l.v), extras(l), esc(l.t)].filter(Boolean).join(', ')}${ok ? '' : ' No longer available. Remove it to continue.'}</small><u>${ok ? (addons(i).length ? 'Add-ons or note' : 'Change or note') : ''}</u></button><span class="step"><button data-a="opq" data-n="${n}" data-d="-1" aria-label="One less ${esc(l.n)}">${ic('minus')}</button><b>${l.q}</b><button data-a="opq" data-n="${n}" data-d="1" ${l.q >= 20 ? 'disabled' : ''} aria-label="One more ${esc(l.n)}">${ic('plus')}</button></span><span class="am">${M ? inr(l.q * price(l)) : ''}</span></div>`; };
+  const now1 = () => ctx.off() ? '<p class="muted ops">No internet, so it goes straight to Being made'+ (conf() ? ' and the kitchen slip prints here.' : '. Tell the kitchen yourself.') + '</p>' : '';
   const body = () => `<div class="opol">${P.lines.length ? P.lines.map(row).join('') : '<p class="muted opz">Nothing yet. Tap an item to add it.</p>'}</div>
     <label class="opt1">Note for the whole order<textarea id="opt" rows="2" maxlength="300" placeholder="For example: serve the chai first">${esc(P.note)}</textarea></label>
-    <label class="ck"><input type="checkbox" id="ops" ${straight() ? 'checked' : ''}> Start making it right away</label><p class="muted ops">${straight() ? `It goes straight to Being made${conf() ? ' and the kitchen slip prints here' : ''}.` : 'The waiter screens ring until someone accepts it.'}</p>
+    ${now1() || `<label class="ck"><input type="checkbox" id="ops" ${straight() ? 'checked' : ''}> Start making it right away</label><p class="muted ops">${straight() ? `It goes straight to Being made${conf() ? ' and the kitchen slip prints here' : ''}.` : 'The waiter screens ring until someone accepts it.'}</p>`}
     <div class="ln t"><span>Total</span><span>${M ? inr(total()) : ''}</span></div><button class="btn wide go" data-a="opsend" ${P.lines.length && M && !busy ? '' : 'disabled'}>${busy ? 'Sending' : `Send order${P.lines.length ? `, ${count()} item${count() === 1 ? '' : 's'}` : ''}`}</button>${P.lines.length && !busy ? '<button class="link" data-a="opclear">Clear this order</button>' : ''}`;
   function wire() { const t = $('#opt'), s = $('#ops'); if (t) t.oninput = () => { P.note = t.value; keep(); }; if (s) s.onchange = () => { store.set('tm:now', s.checked ? 1 : 0); order(); }; }
   function order() {
@@ -124,7 +125,7 @@ export function taking(ctx) {
   const sig = () => JSON.stringify([P.lines.map(l => [l.i, l.v, l.a, l.t, l.q]), P.note.trim()]);
   async function send() {
     if (busy || !P || !P.lines.length) return; if (P.lines.some(l => !fine(l))) return toast('Something in this order is no longer available. Remove it first.', true);
-    const me = P, go = straight(), prn = go && !!conf(), s = sig(); busy = true; order();
+    const me = P, go = straight() || ctx.off(), prn = go && !!conf(), s = sig(); busy = true; order();
     const r = await ctx.send({ p_table: me.id, p_session: me.ses, p_req: me.req, p_lines: me.lines.map(l => ({ i: l.i, v: l.v, a: l.a, n: l.t, q: l.q })), p_note: me.note.trim(), p_accept: go, p_print: prn }); busy = false;
     if (r.error) {
       if (r.error === 'net') { me.tried = me.tried || s; me.warn = 'No connection. This order is kept here. Tap Send again once the internet is back.'; }
@@ -138,7 +139,7 @@ export function taking(ctx) {
   }
   wide.addEventListener ? wide.addEventListener('change', () => P && order()) : wide.addListener(() => P && order());
   const jump = id => { closeSheet(); cat = id; find = ''; $('#opq').value = ''; side(); items(); const b = $('.opc .on'), n = $('#opc'); if (b) { n.scrollLeft = b.offsetLeft - n.offsetLeft - 16; n.scrollTop = b.offsetTop - n.offsetTop - n.clientHeight / 3; } scrollTo(0, 0); };
-  return { open, draw, leave, browse: menu, jump, on: () => !!P, menu: () => { got = 0; if (P) loadMenu(); }, has: t => { const d = kept(t); return !!d && d.lines.length > 0; }, acts: {
+  return { open, draw, leave, browse: menu, jump, on: () => !!P, redo: () => { if (P) { order(); info(); } }, menu: () => { got = 0; if (P) loadMenu(); }, has: t => { const d = kept(t); return !!d && d.lines.length > 0; }, acts: {
     opback: () => { leave(); ctx.show(); }, opcat: d => { cat = +d.id; find = ''; $('#opq').value = ''; side(); items(); const t = $('.opm').getBoundingClientRect().top + scrollY - $('.bar').offsetHeight - 8; if (scrollY > t) scrollTo(0, t); }, opadd: d => tap(+d.id), opplus: d => plus(+d.id), opless: d => less(+d.id), opcz: d => custom(+d.id), opnew: d => { const i = item(+d.id); if (i && !i.off && !busy) ask(i); }, opno: () => toast('That is sold out today', true), opbk: () => folds && resume(folds), opdone: () => { if (wide.matches || !P.lines.length) return closeSheet(); folds = null; sheet('', { cls: 'opo' }); order(); }, opmenu: () => { bad = false; items(); loadMenu(); },
     opq: d => { const l = P.lines[+d.n]; if (!l || busy) return; l.q += +d.d; if (l.q < 1) P.lines.splice(+d.n, 1); changed(); if (!P.lines.length && sheetCls() === 'opo') closeSheet(); }, opedit: d => { const l = P.lines[+d.n], i = l && item(l.i); if (!i || busy) return; if (!fine(l) && (i.off || !okV(i, l.v))) return toast('Remove it with the minus button.', true); if (sheetCls() !== 'opw') folds = null; ask(i, +d.n); },
     opsee: () => { folds = null; sheet('', { cls: 'opo' }); order(); }, opsend: send, opclear: (d, b) => { if (!b._s) { b._s = 1; b.textContent = 'Tap again to clear everything'; return; } P.lines = []; P.note = ''; if (!P.tried) P.req = newReq(); changed(); if (sheetCls() === 'opo') closeSheet(); },

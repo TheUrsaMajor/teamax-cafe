@@ -33,3 +33,5 @@ label{display:block;font-weight:600;font-size:15px}label>input,label>textarea,la
 .hit{animation:hit 1.6s}@keyframes hit{0%,60%{background:var(--sun2);box-shadow:0 0 0 8px var(--sun2)}}
 .lite *{transition:none!important;animation:none!important}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+#brk{display:block;width:100%;min-height:48px;background:#b3261e;color:#fff;font-weight:700;border:0;padding:10px 16px}
